@@ -1,7 +1,9 @@
 //! Renderer abstraction for Monder.
-//! Milestone 1 targets OpenGL 3.3 Core via `eframe`/`glow` for maximum compatibility
-//! and low memory bandwidth usage on integrated GPUs (e.g., Intel HD Graphics 520).
-//! Milestone 2 will add `lyon` tessellation buffers and static-group texture caching here.
+//! Targets OpenGL 3.3 Core via `eframe`/`glow` for low memory bandwidth usage on Intel HD 520.
+
+pub mod svg_cache;
+
+pub use svg_cache::{CachedSvgMesh, SvgTriangle};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PreviewQuality {
@@ -14,6 +16,13 @@ impl PreviewQuality {
         match self {
             PreviewQuality::Half => 0.5,
             PreviewQuality::Full => 1.0,
+        }
+    }
+
+    pub fn tessellation_tolerance(self) -> f32 {
+        match self {
+            PreviewQuality::Half => 1.25,
+            PreviewQuality::Full => 0.45,
         }
     }
 }

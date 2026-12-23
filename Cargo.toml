@@ -7,7 +7,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "Apache-2.0"
 authors = ["mkak1"]
@@ -19,6 +19,8 @@ serde_json = "1"
 thiserror = "2"
 eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
 rfd = "0.15"
+usvg = "0.45"
+lyon_tessellation = "1.0"
 
 # Keep debug builds smooth on 8GB RAM laptops & Intel HD 520 without waiting for full --release builds
 [profile.dev.package."*"]

@@ -1,11 +1,15 @@
+use std::collections::HashMap;
 use std::time::Instant;
 
+use eframe::egui::epaint::Vertex;
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, FontId, Frame, Margin, Pos2, Rect, Sense, Stroke,
+    self, Align2, Color32, CornerRadius, FontId, Frame, Margin, Mesh, Pos2, Rect, Sense, Stroke,
     StrokeKind, Vec2,
 };
-use monder_core::{evaluate_frame, svg::import_svg_as_layer, Easing, Limits, MotionKind, Project};
-use monder_render::{PreviewQuality, RenderStats};
+use monder_core::{
+    evaluate_frame, svg::import_svg_as_layer, Easing, Limits, MotionKind, Project,
+};
+use monder_render::{CachedSvgMesh, PreviewQuality, RenderStats};
 
 use crate::theme;
 
@@ -21,6 +25,8 @@ pub struct MonderApp {
     status_toast: Option<(String, Instant)>,
     svg_folder_expanded: bool,
     star_positions: Vec<(f32, f32, f32)>,
+    /// One-time tessellated SVG geometry cache keyed by layer ID.
+    svg_cache: HashMap<u64, CachedSvgMesh>,
 }
 
 impl MonderApp {
@@ -42,7 +48,7 @@ impl MonderApp {
             star_positions.push((x, y, r));
         }
 
-        Self {
+        let mut app = Self {
             project,
             selected_layer_id,
             is_playing: true,
@@ -54,6 +60,21 @@ impl MonderApp {
             status_toast: None,
             svg_folder_expanded: true,
             star_positions,
+            svg_cache: HashMap::new(),
+        };
+        app.rebuild_svg_cache();
+        app
+    }
+
+    fn rebuild_svg_cache(&mut self) {
+        self.svg_cache.clear();
+        let tol = self.preview_quality.tessellation_tolerance();
+        for layer in &self.project.layers {
+            if let Some(svg_src) = &layer.svg_source {
+                if let Ok(mesh) = CachedSvgMesh::from_svg_str(svg_src, tol) {
+                    self.svg_cache.insert(layer.id, mesh);
+                }
+            }
         }
     }
 
@@ -102,7 +123,7 @@ impl MonderApp {
                             .color(theme::TEXT_PRIMARY),
                     );
                     ui.label(
-                        egui::RichText::new("v0.1.0")
+                        egui::RichText::new("v0.2.0")
                             .size(11.0)
                             .color(theme::TEXT_MUTED),
                     );
@@ -118,9 +139,24 @@ impl MonderApp {
                             match import_svg_as_layer(&path, next_id, &self.limits) {
                                 Ok(layer) => {
                                     let name = layer.name.clone();
+                                    let tol = self.preview_quality.tessellation_tolerance();
+                                    let mut tri_count = 0usize;
+                                    if let Some(src) = &layer.svg_source {
+                                        match CachedSvgMesh::from_svg_str(src, tol) {
+                                            Ok(mesh) => {
+                                                tri_count = mesh.triangles.len();
+                                                self.svg_cache.insert(layer.id, mesh);
+                                            }
+                                            Err(e) => {
+                                                self.set_toast(format!("Tessellate failed: {e}"));
+                                            }
+                                        }
+                                    }
                                     self.selected_layer_id = layer.id;
                                     self.project.layers.push(layer);
-                                    self.set_toast(format!("Imported {name}"));
+                                    self.set_toast(format!(
+                                        "Imported {name} ({tri_count} triangles)"
+                                    ));
                                 }
                                 Err(err) => self.set_toast(format!("SVG error: {err}")),
                             }
@@ -138,6 +174,7 @@ impl MonderApp {
                                         proj.layers.first().map(|l| l.id).unwrap_or(1);
                                     self.project = proj;
                                     self.current_time_sec = 0.0;
+                                    self.rebuild_svg_cache();
                                     self.set_toast("Opened .mond project");
                                 }
                                 Err(err) => self.set_toast(format!("Open failed: {err}")),
@@ -180,8 +217,12 @@ impl MonderApp {
 
                     ui.separator();
 
+                    let prev_q = self.preview_quality;
                     ui.selectable_value(&mut self.preview_quality, PreviewQuality::Half, "Half");
                     ui.selectable_value(&mut self.preview_quality, PreviewQuality::Full, "Full");
+                    if self.preview_quality != prev_q {
+                        self.rebuild_svg_cache();
+                    }
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let export_btn = egui::Button::new(
@@ -250,7 +291,10 @@ impl MonderApp {
                                 theme::TEXT_PRIMARY
                             };
                             if ui
-                                .selectable_label(selected, egui::RichText::new(name).color(text_color))
+                                .selectable_label(
+                                    selected,
+                                    egui::RichText::new(name).color(text_color),
+                                )
                                 .clicked()
                             {
                                 self.selected_layer_id = layer.id;
@@ -309,9 +353,10 @@ impl MonderApp {
                         .size(12.0),
                 );
                 ui.add_space(2.0);
-                ui.add(egui::Slider::new(&mut layer.x, -400.0..=1200.0).text("X"));
+                ui.add(egui::Slider::new(&mut layer.x, -600.0..=1200.0).text("X"));
                 ui.add(egui::Slider::new(&mut layer.y, -400.0..=800.0).text("Y"));
-                ui.add(egui::Slider::new(&mut layer.scale, 0.2..=2.5).text("Scale"));
+                ui.add(egui::Slider::new(&mut layer.scale, 0.1..=4.0).text("Scale"));
+                ui.add(egui::Slider::new(&mut layer.rotation_deg, -180.0..=180.0).text("Angle"));
                 ui.add(egui::Slider::new(&mut layer.opacity, 0.0..=1.0).text("Opacity"));
 
                 ui.add_space(12.0);
@@ -395,11 +440,13 @@ impl MonderApp {
             )
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
+                    let cached_tris: usize = self.svg_cache.values().map(|m| m.triangles.len()).sum();
                     let text = format!(
-                        "{:.0} FPS  |  {}  |  {} objects  |  Canvas: {}x{}  |  Quality: {}",
+                        "{:.0} FPS  |  {}  |  {} objects  |  SVG tris: {}  |  {}x{}  |  Quality: {}",
                         self.stats.fps,
                         self.stats.backend_label,
                         self.project.total_objects(),
+                        cached_tris,
                         self.project.width,
                         self.project.height,
                         if self.preview_quality == PreviewQuality::Full {
@@ -415,7 +462,7 @@ impl MonderApp {
                     );
 
                     if let Some((msg, at)) = &self.status_toast {
-                        if at.elapsed().as_secs_f32() < 4.0 {
+                        if at.elapsed().as_secs_f32() < 4.5 {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
@@ -548,7 +595,8 @@ impl MonderApp {
                 }
 
                 // Single continuous playhead line across all rows + top cap handle
-                let px = ruler_rect.left() + (self.current_time_sec / dur).clamp(0.0, 1.0) * track_w;
+                let px =
+                    ruler_rect.left() + (self.current_time_sec / dur).clamp(0.0, 1.0) * track_w;
                 let head_painter = ui.painter();
                 head_painter.line_segment(
                     [
@@ -627,7 +675,7 @@ impl MonderApp {
                 );
                 painter.circle_filled(sun_pos, h * 0.105, Color32::from_rgb(255, 132, 104));
 
-                // Overlapping convex mountain peaks (clean silhouettes with no concave artifacts)
+                // Overlapping convex mountain peaks
                 let far_peaks: &[(&[(f32, f32)], Color32)] = &[
                     (
                         &[(0.0, 1.0), (0.20, 0.56), (0.48, 1.0)],
@@ -695,12 +743,14 @@ impl MonderApp {
                 );
                 let rsz = 26.0 * r_scale;
                 let sel_rect = Rect::from_center_size(rc, Vec2::splat(rsz * 2.5));
-                painter.rect_stroke(
-                    sel_rect,
-                    CornerRadius::same(2),
-                    Stroke::new(1.5, theme::TEAL),
-                    StrokeKind::Outside,
-                );
+                if self.selected_layer_id == 1 {
+                    painter.rect_stroke(
+                        sel_rect,
+                        CornerRadius::same(2),
+                        Stroke::new(1.5, theme::TEAL),
+                        StrokeKind::Outside,
+                    );
+                }
 
                 // Rocket exhaust glow
                 let tail = Pos2::new(rc.x - rsz * 0.7, rc.y + rsz * 0.55);
@@ -721,6 +771,72 @@ impl MonderApp {
                     Stroke::new(1.5, theme::CORAL),
                 ));
                 painter.circle_filled(rc, rsz * 0.22, Color32::from_rgb(56, 130, 165));
+
+                // Render imported SVG layers from pre-tessellated cache (1 mesh draw call per SVG)
+                for eval in &evaluated.layers {
+                    let Some(cached) = self.svg_cache.get(&eval.id) else {
+                        continue;
+                    };
+                    if eval.opacity <= 0.01 || cached.triangles.is_empty() {
+                        continue;
+                    }
+
+                    let fit_scale = ((w * 0.55) / cached.width).min((h * 0.55) / cached.height);
+                    let final_scale = fit_scale * eval.scale;
+                    let cx = rect.center().x + eval.x * 0.5;
+                    let cy = rect.center().y + eval.y * 0.5;
+                    let rad = eval.rotation_deg.to_radians();
+                    let (sin_r, cos_r) = rad.sin_cos();
+
+                    // Support Draw-On progressive reveal if pulse > 0
+                    let draw_count = if eval.pulse > 0.001 && eval.pulse < 0.999 {
+                        ((cached.triangles.len() as f32 * eval.pulse).ceil() as usize)
+                            .min(cached.triangles.len())
+                    } else {
+                        cached.triangles.len()
+                    };
+
+                    let mut mesh = Mesh::default();
+                    mesh.vertices.reserve(draw_count * 3);
+                    mesh.indices.reserve(draw_count * 3);
+
+                    for tri in &cached.triangles[..draw_count] {
+                        let a = (tri.color[3] as f32 * eval.opacity).clamp(0.0, 255.0) as u8;
+                        let col = Color32::from_rgba_unmultiplied(
+                            tri.color[0],
+                            tri.color[1],
+                            tri.color[2],
+                            a,
+                        );
+                        let base = mesh.vertices.len() as u32;
+                        for &[vx, vy] in &tri.vertices {
+                            let lx = (vx - cached.width * 0.5) * final_scale;
+                            let ly = (vy - cached.height * 0.5) * final_scale;
+                            let rx = lx * cos_r - ly * sin_r;
+                            let ry = lx * sin_r + ly * cos_r;
+                            mesh.vertices.push(Vertex {
+                                pos: Pos2::new(cx + rx, cy + ry),
+                                uv: Pos2::ZERO,
+                                color: col,
+                            });
+                        }
+                        mesh.indices.extend_from_slice(&[base, base + 1, base + 2]);
+                    }
+
+                    painter.add(egui::Shape::mesh(mesh));
+
+                    if self.selected_layer_id == eval.id {
+                        let bw = cached.width * final_scale;
+                        let bh = cached.height * final_scale;
+                        let bbox = Rect::from_center_size(Pos2::new(cx, cy), Vec2::new(bw, bh));
+                        painter.rect_stroke(
+                            bbox,
+                            CornerRadius::same(2),
+                            Stroke::new(1.5, theme::TEAL),
+                            StrokeKind::Outside,
+                        );
+                    }
+                }
 
                 // Viewport outline
                 painter.rect_stroke(

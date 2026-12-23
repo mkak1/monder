@@ -33,6 +33,9 @@ pub struct Layer {
     pub opacity: f32,
     pub loop_motion: bool,
     pub motion_blocks: Vec<MotionBlock>,
+    /// Embedded sanitized SVG source for imported vector layers (backward compatible with v0.1).
+    #[serde(default)]
+    pub svg_source: Option<String>,
 }
 
 /// Self-contained `.mond` project document.
@@ -110,6 +113,7 @@ impl Project {
                             stagger_sec: 0.0,
                         },
                     ],
+                    svg_source: None,
                 },
                 Layer {
                     id: 2,
@@ -142,6 +146,7 @@ impl Project {
                             stagger_sec: 0.0,
                         },
                     ],
+                    svg_source: None,
                 },
                 Layer {
                     id: 3,
@@ -164,6 +169,7 @@ impl Project {
                         easing: Easing::Silky,
                         stagger_sec: 0.02,
                     }],
+                    svg_source: None,
                 },
                 Layer {
                     id: 4,
@@ -212,6 +218,7 @@ impl Project {
                             stagger_sec: 0.01,
                         },
                     ],
+                    svg_source: None,
                 },
             ],
         }

@@ -6,3 +6,5 @@ license.workspace = true
 
 [dependencies]
 monder-core = { path = "../monder-core" }
+usvg.workspace = true
+lyon_tessellation.workspace = true

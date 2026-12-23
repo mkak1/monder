@@ -6,9 +6,9 @@ use crate::limits::Limits;
 use crate::motion::{Easing, MotionBlock, MotionKind};
 use crate::project::{Layer, LayerKind};
 
-/// Safe, offline SVG validator & lightweight importer for Milestone 1.
-/// Blocks `<script>` tags, external `http://`/`https://`/`file://` links, and oversized inputs.
-/// In Milestone 2, this plugs straight into `usvg` + `lyon` GPU tessellation.
+/// Safe, offline SVG validator & importer.
+/// Blocks `<script>` tags and oversized inputs, and embeds the raw SVG string
+/// inside the `.mond` layer so it can be tessellated once by `monder-render`.
 pub fn import_svg_as_layer(
     path: &Path,
     next_id: u64,
@@ -46,7 +46,9 @@ pub fn import_svg_as_layer(
         + lower.matches("<circle").count()
         + lower.matches("<rect").count()
         + lower.matches("<polygon").count()
-        + lower.matches("<ellipse").count();
+        + lower.matches("<polyline").count()
+        + lower.matches("<ellipse").count()
+        + lower.matches("<line").count();
 
     let name = path
         .file_stem()
@@ -71,10 +73,11 @@ pub fn import_svg_as_layer(
             label: "Enter".to_string(),
             kind: MotionKind::PopIn,
             start_sec: 0.0,
-            duration_sec: 1.0,
+            duration_sec: 1.2,
             easing: Easing::Spring,
             stagger_sec: 0.05,
         }],
+        svg_source: Some(content),
     })
 }
 
@@ -88,6 +91,18 @@ mod tests {
         fs::write(&tmp, "<svg><script>alert(1)</script></svg>").unwrap();
         let err = import_svg_as_layer(&tmp, 1, &Limits::default()).unwrap_err();
         assert!(matches!(err, MonderError::InvalidSvg(_)));
+        let _ = fs::remove_file(tmp);
+    }
+
+    #[test]
+    fn embeds_valid_svg_source() {
+        let tmp = std::env::temp_dir().join("monder_ok.svg");
+        let svg = "<svg viewBox='0 0 100 100'><circle cx='50' cy='50' r='40' fill='#2dd4bf'/></svg>";
+        fs::write(&tmp, svg).unwrap();
+        let layer = import_svg_as_layer(&tmp, 7, &Limits::default()).unwrap();
+        assert_eq!(layer.id, 7);
+        assert_eq!(layer.instance_count, 1);
+        assert!(layer.svg_source.is_some());
         let _ = fs::remove_file(tmp);
     }
 }
