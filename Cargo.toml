@@ -7,7 +7,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.3.0"
+version = "1.0.0"
 edition = "2021"
 license = "Apache-2.0"
 authors = ["mkak1"]
@@ -21,6 +21,7 @@ eframe = { version = "0.31", default-features = false, features = ["glow", "defa
 rfd = "0.15"
 usvg = "0.45"
 lyon_tessellation = "1.0"
+png = "0.17"
 
 [profile.dev.package."*"]
 opt-level = 2

@@ -1,6 +1,4 @@
 //! Offline `usvg` + `lyon_tessellation` one-time SVG-to-mesh pipeline.
-//! Keeps each vector path as a separate `SvgPart` so users can unpack an SVG
-//! and select/animate individual shapes like in After Effects or EffectCraft.
 
 use lyon_tessellation::math::point;
 use lyon_tessellation::path::Path;
@@ -10,19 +8,16 @@ use lyon_tessellation::{
 };
 use usvg::tiny_skia_path::PathSegment;
 
-/// Compact pre-tessellated triangle ready for single-call GPU mesh submission.
 #[derive(Debug, Clone, Copy)]
 pub struct SvgTriangle {
     pub vertices: [[f32; 2]; 3],
     pub color: [u8; 4],
 }
 
-/// An individual selectable/animatable path inside an imported SVG.
 #[derive(Debug, Clone)]
 pub struct SvgPart {
     pub name: String,
     pub triangles: Vec<SvgTriangle>,
-    /// `[min_x, min_y, max_x, max_y]` in SVG coordinate space.
     pub bounds: [f32; 4],
 }
 
@@ -35,7 +30,6 @@ impl SvgPart {
     }
 }
 
-/// Cached geometry for an imported SVG, preserving individual parts.
 #[derive(Debug, Clone)]
 pub struct CachedSvgMesh {
     pub width: f32,
@@ -48,8 +42,6 @@ impl CachedSvgMesh {
         self.parts.iter().map(|p| p.triangles.len()).sum()
     }
 
-    /// Parses SVG bytes completely offline (external image/file links disabled)
-    /// and tessellates each path once into its own `SvgPart`.
     pub fn from_svg_str(svg_data: &str, tolerance: f32) -> Result<Self, String> {
         let mut options = usvg::Options::default();
         options.image_href_resolver.resolve_string = Box::new(|_, _| None);

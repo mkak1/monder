@@ -6,9 +6,6 @@ use crate::limits::Limits;
 use crate::motion::{Easing, MotionBlock, MotionKind};
 use crate::project::{Layer, LayerKind};
 
-/// Safe, offline SVG validator & importer.
-/// Blocks `<script>` tags and oversized inputs, and embeds the raw SVG string
-/// inside the `.mond` layer so it can be tessellated once by `monder-render`.
 pub fn import_svg_as_layer(
     path: &Path,
     next_id: u64,
@@ -89,7 +86,7 @@ mod tests {
 
     #[test]
     fn rejects_svg_with_script_tag() {
-        let tmp = std::env::temp_dir().join("monder_evil.svg");
+        let tmp = std::env::temp_dir().join("monder_evil_v1.svg");
         fs::write(&tmp, "<svg><script>alert(1)</script></svg>").unwrap();
         let err = import_svg_as_layer(&tmp, 1, &Limits::default()).unwrap_err();
         assert!(matches!(err, MonderError::InvalidSvg(_)));
@@ -98,7 +95,7 @@ mod tests {
 
     #[test]
     fn embeds_valid_svg_source() {
-        let tmp = std::env::temp_dir().join("monder_ok.svg");
+        let tmp = std::env::temp_dir().join("monder_ok_v1.svg");
         let svg =
             "<svg viewBox='0 0 100 100'><circle cx='50' cy='50' r='40' fill='#2dd4bf'/></svg>";
         fs::write(&tmp, svg).unwrap();

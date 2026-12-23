@@ -10,6 +10,10 @@ use crate::motion::{Easing, MotionBlock, MotionKind};
 
 pub const SCHEMA_VERSION: u32 = 1;
 
+fn default_bg_rgb() -> [u8; 3] {
+    [0x16, 0x26, 0x36]
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LayerKind {
     SvgGroup,
@@ -24,7 +28,6 @@ pub struct Layer {
     pub kind: LayerKind,
     pub visible: bool,
     pub locked: bool,
-    /// Number of rendered instances (e.g. 500 for a collapsed starfield cloner).
     pub instance_count: u32,
     pub x: f32,
     pub y: f32,
@@ -33,13 +36,10 @@ pub struct Layer {
     pub opacity: f32,
     pub loop_motion: bool,
     pub motion_blocks: Vec<MotionBlock>,
-    /// Embedded sanitized SVG source for imported vector layers (backward compatible with v0.1).
     #[serde(default)]
     pub svg_source: Option<String>,
-    /// When an SVG layer is unpacked into individual parts, stores the part index inside `svg_source`.
     #[serde(default)]
     pub svg_part_index: Option<usize>,
-    /// Optional parent SVG name for unpacked sub-part layers.
     #[serde(default)]
     pub parent_name: Option<String>,
 }
@@ -53,11 +53,12 @@ pub struct Project {
     pub height: u32,
     pub fps: u32,
     pub duration_sec: f32,
+    #[serde(default = "default_bg_rgb")]
+    pub background_rgb: [u8; 3],
     pub layers: Vec<Layer>,
 }
 
 impl Project {
-    /// Returns total logical object count across all layers & cloners.
     pub fn total_objects(&self) -> u64 {
         self.layers
             .iter()
@@ -70,7 +71,6 @@ impl Project {
         (self.duration_sec * self.fps as f32).round().max(1.0) as u64
     }
 
-    /// Creates the default demo scene matching the Monder UI concept (1,248 objects).
     pub fn demo_scene() -> Self {
         Self {
             schema_version: SCHEMA_VERSION,
@@ -79,6 +79,7 @@ impl Project {
             height: 1080,
             fps: 60,
             duration_sec: 8.0,
+            background_rgb: default_bg_rgb(),
             layers: vec![
                 Layer {
                     id: 1,
@@ -238,7 +239,6 @@ impl Project {
         }
     }
 
-    /// Saves atomically to disk: writes to `<path>.tmp`, flushes, then renames.
     pub fn save_atomic(&self, path: &Path) -> Result<(), MonderError> {
         let json = serde_json::to_vec_pretty(self)?;
         let tmp_path = path.with_extension("mond.tmp");
@@ -265,7 +265,6 @@ impl Project {
         Ok(())
     }
 
-    /// Loads and validates a `.mond` project against strict safety limits.
     pub fn load_checked(path: &Path, limits: &Limits) -> Result<Self, MonderError> {
         let meta = fs::metadata(path).map_err(|source| MonderError::Io {
             path: path.to_path_buf(),
@@ -332,7 +331,7 @@ mod tests {
     #[test]
     fn atomic_save_and_load_round_trip() {
         let project = Project::demo_scene();
-        let path = std::env::temp_dir().join("monder_test_roundtrip.mond");
+        let path = std::env::temp_dir().join("monder_test_roundtrip_v1.mond");
         project.save_atomic(&path).expect("save should succeed");
         let loaded = Project::load_checked(&path, &Limits::default()).expect("load should succeed");
         assert_eq!(loaded.name, project.name);

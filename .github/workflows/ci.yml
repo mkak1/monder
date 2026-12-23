@@ -31,8 +31,8 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
 
-      - name: Test monder-core
-        run: cargo test -p monder-core
+      - name: Test monder-core and monder-render
+        run: cargo test -p monder-core -p monder-render
 
       - name: Check workspace compilation
         run: cargo check --workspace

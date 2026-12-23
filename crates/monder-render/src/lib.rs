@@ -1,8 +1,9 @@
-//! Renderer abstraction for Monder.
-//! Targets OpenGL 3.3 Core via `eframe`/`glow` for low memory bandwidth usage on Intel HD 520.
+//! Renderer and deterministic software video exporter for Monder.
 
+pub mod exporter;
 pub mod svg_cache;
 
+pub use exporter::{export_project, ffmpeg_available, ExportFormat, ExportOptions};
 pub use svg_cache::{CachedSvgMesh, SvgPart, SvgTriangle};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

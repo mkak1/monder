@@ -1,5 +1,4 @@
 /// Hard safety caps applied whenever loading untrusted `.mond` or `.svg` files.
-/// Keeps Monder safe on low-spec hardware (8 GB RAM / integrated GPUs).
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
     pub max_project_bytes: usize,
@@ -12,8 +11,8 @@ pub struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Self {
-            max_project_bytes: 64 * 1024 * 1024, // 64 MiB JSON project cap
-            max_svg_bytes: 16 * 1024 * 1024,     // 16 MiB SVG input cap
+            max_project_bytes: 64 * 1024 * 1024,
+            max_svg_bytes: 16 * 1024 * 1024,
             max_layers: 10_000,
             max_cloner_count: 50_000,
             max_canvas_dim: 8_192,

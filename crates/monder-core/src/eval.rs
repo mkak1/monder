@@ -1,7 +1,6 @@
 use crate::motion::MotionKind;
 use crate::project::Project;
 
-/// Evaluated transform state for a single layer at an exact deterministic timestamp.
 #[derive(Debug, Clone)]
 pub struct EvaluatedLayer {
     pub id: u64,
@@ -20,8 +19,6 @@ pub struct EvaluatedFrame {
     pub layers: Vec<EvaluatedLayer>,
 }
 
-/// Pure function: `evaluate_frame(project, frame_index)` always returns the exact same output.
-/// Guarantees live preview and exported video frames match pixel-for-pixel.
 pub fn evaluate_frame(project: &Project, frame_index: u64) -> EvaluatedFrame {
     let fps = project.fps.max(1) as f32;
     let time_sec = (frame_index as f32 / fps).clamp(0.0, project.duration_sec.max(0.01));

@@ -5,6 +5,11 @@
   "height": 1080,
   "fps": 60,
   "duration_sec": 8.0,
+  "background_rgb": [
+    22,
+    38,
+    54
+  ],
   "layers": [
     {
       "id": 1,
@@ -27,94 +32,6 @@
           "duration_sec": 1.5,
           "easing": "Spring",
           "stagger_sec": 0.08
-        },
-        {
-          "label": "Hold",
-          "kind": "Float",
-          "start_sec": 1.5,
-          "duration_sec": 3.0,
-          "easing": "Silky",
-          "stagger_sec": 0.0
-        },
-        {
-          "label": "Exit",
-          "kind": "Slide",
-          "start_sec": 6.0,
-          "duration_sec": 1.5,
-          "easing": "Silky",
-          "stagger_sec": 0.0
-        }
-      ]
-    },
-    {
-      "id": 2,
-      "name": "Clouds",
-      "kind": "SvgGroup",
-      "visible": true,
-      "locked": true,
-      "instance_count": 147,
-      "x": 0.0,
-      "y": 0.0,
-      "scale": 1.0,
-      "rotation_deg": 0.0,
-      "opacity": 0.85,
-      "loop_motion": true,
-      "motion_blocks": [
-        {
-          "label": "Enter",
-          "kind": "Fade",
-          "start_sec": 0.0,
-          "duration_sec": 1.5,
-          "easing": "Silky",
-          "stagger_sec": 0.04
-        }
-      ]
-    },
-    {
-      "id": 3,
-      "name": "Mountains",
-      "kind": "SvgGroup",
-      "visible": true,
-      "locked": false,
-      "instance_count": 600,
-      "x": 0.0,
-      "y": 0.0,
-      "scale": 1.0,
-      "rotation_deg": 0.0,
-      "opacity": 1.0,
-      "loop_motion": false,
-      "motion_blocks": [
-        {
-          "label": "Hold",
-          "kind": "PopIn",
-          "start_sec": 0.0,
-          "duration_sec": 8.0,
-          "easing": "Silky",
-          "stagger_sec": 0.02
-        }
-      ]
-    },
-    {
-      "id": 4,
-      "name": "Stars",
-      "kind": "Cloner",
-      "visible": true,
-      "locked": false,
-      "instance_count": 500,
-      "x": 0.0,
-      "y": 0.0,
-      "scale": 1.0,
-      "rotation_deg": 0.0,
-      "opacity": 1.0,
-      "loop_motion": true,
-      "motion_blocks": [
-        {
-          "label": "Pulsing",
-          "kind": "Fade",
-          "start_sec": 1.0,
-          "duration_sec": 1.0,
-          "easing": "Silky",
-          "stagger_sec": 0.01
         }
       ]
     }

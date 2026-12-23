@@ -1,39 +1,29 @@
-# Monder
+# Monder v1.0.0
 
-A fast, lightweight 2D vector animation app built in pure Rust with an **OpenGL-first** workflow.
-Designed to stay smooth with **1,000+ objects** even on **8 GB RAM** laptops and integrated GPUs like the **Intel HD Graphics 520**.
+A fast, lightweight, open-source 2D vector animation app written in pure Rust with an **OpenGL 3.3** default backend.
+Engineered to run smoothly with **1,000+ objects** on **8 GB RAM** laptops and integrated GPUs like the **Intel HD Graphics 520**.
 
-## Key Features (Milestone 1)
-- **`.mond` project files** with `schema_version = 1` and **atomic saves** (writes to `.tmp`, syncs, renames).
-- **Safe offline SVG import** (no scripts, no external fetches, strict size and element limits).
-- **Pure-function deterministic engine** (`evaluate(doc, frame_index) -> EvaluatedFrame`).
-- **Low-memory Workspace layout:**
-  - `crates/monder-core` — headless engine (`#![forbid(unsafe_code)]`), fast unit tests without a GPU.
-  - `crates/monder-render` — OpenGL viewport & scene rendering layer.
-  - `crates/monder-app` — sleek dark-mode `egui` + `glow` desktop UI (Layers, Canvas, Inspector, Smart Timeline, Status Bar).
-- **Pre-configured GitHub Actions** for automated CI tests and cross-platform builds (Windows `.exe`, Linux, macOS).
+## Features
+- **Offline SVG & Vector Pipeline:** Powered by `usvg` + `lyon_tessellation` (tessellated once on load, external scripts/fetches blocked).
+- **After Effects / EffectCraft-style Unpacking:** Split any imported SVG into individually selectable, draggable, and pre-staggered sub-part layers.
+- **Interactive Timeline:** Resizable, scrollable tracks with draggable/resizable Motion Pills (`Enter`, `Hold`, `Exit`, `Pulsing`), time ruler scrubbing, and continuous playhead.
+- **Quick Motion Workflow:** `Pop In`, `Slide`, `Float`, `Fade`, `Draw-On`, `Rotate`, easing presets (`Spring`, `Silky`, `Bounce`, `Linear`), Stagger slider, and Add/Remove multiple pills per layer.
+- **Built-in Shapes & Canvas Presets:** Add Circle, Rounded Rect, Star, or Triangle vector layers and switch between `16:9 1080p`, `9:16 Vertical`, `1:1 Square`, and `720p Fast`.
+- **Undo / Redo & Auto-Save:** Instant `Arc`-based Undo/Redo (`Ctrl+Z` / `Ctrl+Y`), Duplicate (`Ctrl+D`), Save (`Ctrl+S`), Play/Pause (`Space`), and silent 60s auto-save recovery.
+- **Deterministic Video Export:** Export **PNG Sequences** (zero external dependencies) or pipe directly to **FFmpeg** for **MP4 (H.264)** and **WebM (VP9)** with near-zero RAM usage.
+- **Safe `.mond` Project Files:** Versioned schema (`schema_version = 1`), backward-compatible loading, hard resource limits, and atomic disk writes.
 
 ## Quick Start
-
-### Run locally (low-RAM friendly)
 ```bash
-# Fast type-check without full linking
-cargo check
-
-# Run unit tests for the headless core engine
 cargo test -p monder-core
-
-# Launch Monder (OpenGL via glow)
+cargo test -p monder-render
 CARGO_BUILD_JOBS=2 cargo run -p monder-app
 ```
 
-### Build an optimized release binary
-```bash
-cargo build --release -p monder-app
-```
-
-## Roadmap
-- **Milestone 1 (Current):** 3-crate workspace, `.mond` atomic save/load, motion pills, Smart Timeline, OpenGL viewport preview with 1,248-object demo scene, CI/CD release builds.
-- **Milestone 2:** Full `usvg` + `lyon` SVG-to-OpenGL tessellation pipeline & static group texture caching.
-- **Milestone 3:** Instanced GPU batching for 5,000+ objects, editable Bézier motion paths, Undo/Redo via `Arc` structural sharing.
-- **Milestone 4:** Native video export via `craft-libs` (`craft-hevcenc` / `craft-av1enc` / `craft-vp9enc`) or FFmpeg pipe.
+## Keyboard Shortcuts
+- `Space` — Play / Pause
+- `Home` — Jump to `00:00`
+- `Ctrl+Z` / `Ctrl+Y` — Undo / Redo
+- `Ctrl+S` — Save `.mond`
+- `Ctrl+D` — Duplicate selected layer
+- `Delete` — Delete selected layer

@@ -57,14 +57,12 @@ impl Easing {
         }
     }
 
-    /// Evaluates normalized time `t` in `[0.0, 1.0]`.
     pub fn sample(self, t: f32) -> f32 {
         let t = t.clamp(0.0, 1.0);
         match self {
             Easing::Linear => t,
             Easing::Silky => 1.0 - (1.0 - t).powi(3),
             Easing::Spring => {
-                // Fast, allocation-free critically-underdamped spring approximation
                 let decay = (-6.5 * t).exp();
                 1.0 - decay * (10.0 * t).cos()
             }
@@ -86,7 +84,7 @@ impl Easing {
     }
 }
 
-/// A simple Enter / Hold / Exit / Pulsing motion pill shown in the Smart Timeline.
+/// A simple Enter / Hold / Exit / Pulsing motion pill shown in the Timeline.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MotionBlock {
     pub label: String,
@@ -94,7 +92,6 @@ pub struct MotionBlock {
     pub start_sec: f32,
     pub duration_sec: f32,
     pub easing: Easing,
-    /// Used when animating cloner/group children sequentially.
     pub stagger_sec: f32,
 }
 

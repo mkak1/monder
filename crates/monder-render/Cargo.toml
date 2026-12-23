@@ -8,3 +8,4 @@ license.workspace = true
 monder-core = { path = "../monder-core" }
 usvg.workspace = true
 lyon_tessellation.workspace = true
+png.workspace = true

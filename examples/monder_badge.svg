@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240">
-  <circle cx="120" cy="120" r="102" fill="#1e293b" stroke="#2dd4bf" stroke-width="8"/>
-  <polygon points="120,42 182,162 146,162 120,108 94,162 58,162" fill="#2dd4bf"/>
-  <circle cx="120" cy="166" r="16" fill="#ff7a59"/>
+  <circle id="outer_ring" cx="120" cy="120" r="102" fill="#1e293b" stroke="#2dd4bf" stroke-width="8"/>
+  <polygon id="mountain_m" points="120,42 182,162 146,162 120,108 94,162 58,162" fill="#2dd4bf"/>
+  <circle id="spark" cx="120" cy="166" r="16" fill="#ff7a59"/>
 </svg>
