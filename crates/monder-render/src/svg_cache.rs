@@ -129,10 +129,7 @@ fn collect_group(
     }
 }
 
-fn convert_path(
-    data: &usvg::tiny_skia_path::Path,
-    transform: usvg::Transform,
-) -> Option<Path> {
+fn convert_path(data: &usvg::tiny_skia_path::Path, transform: usvg::Transform) -> Option<Path> {
     let mut builder = Path::builder();
     let mut in_subpath = false;
     let mut has_any = false;
@@ -166,11 +163,7 @@ fn convert_path(
                     transform.map_point(&mut c1);
                     transform.map_point(&mut c2);
                     transform.map_point(&mut p);
-                    builder.cubic_bezier_to(
-                        point(c1.x, c1.y),
-                        point(c2.x, c2.y),
-                        point(p.x, p.y),
-                    );
+                    builder.cubic_bezier_to(point(c1.x, c1.y), point(c2.x, c2.y), point(p.x, p.y));
                 }
             }
             PathSegment::Close => {

@@ -6,9 +6,7 @@ use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Frame, Margin, Mesh, Pos2, Rect, Sense, Stroke,
     StrokeKind, Vec2,
 };
-use monder_core::{
-    evaluate_frame, svg::import_svg_as_layer, Easing, Limits, MotionKind, Project,
-};
+use monder_core::{evaluate_frame, svg::import_svg_as_layer, Easing, Limits, MotionKind, Project};
 use monder_render::{CachedSvgMesh, PreviewQuality, RenderStats};
 
 use crate::theme;

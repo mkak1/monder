@@ -97,7 +97,8 @@ mod tests {
     #[test]
     fn embeds_valid_svg_source() {
         let tmp = std::env::temp_dir().join("monder_ok.svg");
-        let svg = "<svg viewBox='0 0 100 100'><circle cx='50' cy='50' r='40' fill='#2dd4bf'/></svg>";
+        let svg =
+            "<svg viewBox='0 0 100 100'><circle cx='50' cy='50' r='40' fill='#2dd4bf'/></svg>";
         fs::write(&tmp, svg).unwrap();
         let layer = import_svg_as_layer(&tmp, 7, &Limits::default()).unwrap();
         assert_eq!(layer.id, 7);
