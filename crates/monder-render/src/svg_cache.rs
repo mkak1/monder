@@ -239,9 +239,9 @@ mod tests {
 
     #[test]
     fn tessellates_basic_svg_circle() {
-        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
             <circle cx="50" cy="50" r="40" fill="#2dd4bf" stroke="#ff7a59" stroke-width="4"/>
-        </svg>"#;
+        </svg>"##;
         let mesh = CachedSvgMesh::from_svg_str(svg, 0.5).expect("SVG should tessellate");
         assert!(mesh.path_count >= 1);
         assert!(!mesh.triangles.is_empty());
