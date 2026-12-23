@@ -11,7 +11,7 @@ use crate::motion::{Easing, MotionBlock, MotionKind};
 pub const SCHEMA_VERSION: u32 = 1;
 
 fn default_bg_rgb() -> [u8; 3] {
-    [0x16, 0x26, 0x36]
+    [0x1A, 0x1D, 0x24]
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,6 +71,21 @@ impl Project {
         (self.duration_sec * self.fps as f32).round().max(1.0) as u64
     }
 
+    /// Clean empty project opened by default on launch or `File -> New`.
+    pub fn new_blank() -> Self {
+        Self {
+            schema_version: SCHEMA_VERSION,
+            name: "Untitled".to_string(),
+            width: 1920,
+            height: 1080,
+            fps: 30,
+            duration_sec: 5.0,
+            background_rgb: default_bg_rgb(),
+            layers: Vec::new(),
+        }
+    }
+
+    /// Optional sample scene accessible from `File -> Open Demo Scene`.
     pub fn demo_scene() -> Self {
         Self {
             schema_version: SCHEMA_VERSION,
@@ -79,7 +94,7 @@ impl Project {
             height: 1080,
             fps: 60,
             duration_sec: 8.0,
-            background_rgb: default_bg_rgb(),
+            background_rgb: [0x16, 0x26, 0x36],
             layers: vec![
                 Layer {
                     id: 1,
@@ -323,6 +338,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn blank_project_starts_empty() {
+        let project = Project::new_blank();
+        assert_eq!(project.layers.len(), 0);
+        assert_eq!(project.name, "Untitled");
+    }
+
+    #[test]
     fn demo_scene_counts_1248_objects() {
         let project = Project::demo_scene();
         assert_eq!(project.total_objects(), 1248);
@@ -331,7 +353,7 @@ mod tests {
     #[test]
     fn atomic_save_and_load_round_trip() {
         let project = Project::demo_scene();
-        let path = std::env::temp_dir().join("monder_test_roundtrip_v1.mond");
+        let path = std::env::temp_dir().join("monder_test_roundtrip_v11.mond");
         project.save_atomic(&path).expect("save should succeed");
         let loaded = Project::load_checked(&path, &Limits::default()).expect("load should succeed");
         assert_eq!(loaded.name, project.name);

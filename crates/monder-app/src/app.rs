@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::time::Instant;
 
 use eframe::egui::epaint::Vertex;
@@ -26,8 +27,9 @@ enum PillDragMode {
 
 pub struct MonderApp {
     project: Project,
+    current_file: Option<PathBuf>,
     history: UndoHistory,
-    selected_layer_id: u64,
+    selected_layer_id: Option<u64>,
     selected_block_idx: usize,
     pill_drag_mode: Option<(u64, usize, PillDragMode)>,
     canvas_drag_layer: Option<u64>,
@@ -39,11 +41,12 @@ pub struct MonderApp {
     stats: RenderStats,
     limits: Limits,
     status_toast: Option<(String, Instant)>,
-    svg_folder_expanded: bool,
     star_positions: Vec<(f32, f32, f32)>,
     svg_cache: HashMap<u64, CachedSvgMesh>,
     hit_boxes: Vec<(u64, Rect)>,
     show_export_modal: bool,
+    show_about_modal: bool,
+    show_shortcuts_modal: bool,
     export_format: ExportFormat,
     export_width: u32,
     export_height: u32,
@@ -55,8 +58,7 @@ pub struct MonderApp {
 impl MonderApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         theme::apply_monder_theme(&cc.egui_ctx);
-        let project = Project::demo_scene();
-        let selected_layer_id = project.layers.first().map(|l| l.id).unwrap_or(1);
+        let project = Project::new_blank();
 
         let mut star_positions = Vec::with_capacity(500);
         let mut seed: u32 = 0x1337_BEEF;
@@ -77,35 +79,45 @@ impl MonderApp {
             ExportFormat::PngSequence
         };
 
-        let mut app = Self {
+        Self {
             project,
+            current_file: None,
             history: UndoHistory::default(),
-            selected_layer_id,
+            selected_layer_id: None,
             selected_block_idx: 0,
             pill_drag_mode: None,
             canvas_drag_layer: None,
-            is_playing: true,
-            current_time_sec: 2.15,
+            // Never auto-start animation on launch; start paused at 00:00.00
+            is_playing: false,
+            current_time_sec: 0.0,
             last_tick: Instant::now(),
             last_autosave: Instant::now(),
             preview_quality: PreviewQuality::Full,
             stats: RenderStats::default(),
             limits: Limits::default(),
             status_toast: None,
-            svg_folder_expanded: true,
             star_positions,
             svg_cache: HashMap::new(),
             hit_boxes: Vec::new(),
             show_export_modal: false,
+            show_about_modal: false,
+            show_shortcuts_modal: false,
             export_format,
             export_width: 1920,
             export_height: 1080,
             export_fps: 30,
             export_transparent: false,
             has_ffmpeg,
-        };
-        app.rebuild_svg_cache();
-        app
+        }
+    }
+
+    fn is_demo_project(&self) -> bool {
+        self.project.name == "Hero_Scene"
+            && self
+                .project
+                .layers
+                .iter()
+                .any(|l| l.id == 1 && l.svg_source.is_none())
     }
 
     fn rebuild_svg_cache(&mut self) {
@@ -132,9 +144,117 @@ impl MonderApp {
         self.history.push(&self.project);
     }
 
+    fn new_project(&mut self) {
+        self.push_undo();
+        self.project = Project::new_blank();
+        self.current_file = None;
+        self.selected_layer_id = None;
+        self.selected_block_idx = 0;
+        self.is_playing = false;
+        self.current_time_sec = 0.0;
+        self.svg_cache.clear();
+        self.set_toast("Created new blank project");
+    }
+
+    fn open_demo_scene(&mut self) {
+        self.push_undo();
+        self.project = Project::demo_scene();
+        self.current_file = None;
+        self.selected_layer_id = self.project.layers.first().map(|l| l.id);
+        self.selected_block_idx = 0;
+        self.is_playing = false;
+        self.current_time_sec = 0.0;
+        self.rebuild_svg_cache();
+        self.set_toast("Loaded Hero_Scene demo");
+    }
+
+    fn open_dialog(&mut self) {
+        if let Some(path) = rfd::FileDialog::new()
+            .add_filter("Monder Project", &["mond"])
+            .pick_file()
+        {
+            match Project::load_checked(&path, &self.limits) {
+                Ok(proj) => {
+                    self.push_undo();
+                    self.selected_layer_id = proj.layers.first().map(|l| l.id);
+                    self.selected_block_idx = 0;
+                    self.project = proj;
+                    self.current_file = Some(path);
+                    self.is_playing = false;
+                    self.current_time_sec = 0.0;
+                    self.rebuild_svg_cache();
+                    self.set_toast("Opened .mond project");
+                }
+                Err(err) => self.set_toast(format!("Open failed: {err}")),
+            }
+        }
+    }
+
+    fn save_project(&mut self, force_save_as: bool) {
+        let target = if force_save_as {
+            None
+        } else {
+            self.current_file.clone()
+        };
+        let path = target.or_else(|| {
+            rfd::FileDialog::new()
+                .add_filter("Monder Project", &["mond"])
+                .set_file_name(format!("{}.mond", self.project.name))
+                .save_file()
+        });
+        if let Some(path) = path {
+            match self.project.save_atomic(&path) {
+                Ok(()) => {
+                    self.current_file = Some(path);
+                    self.set_toast("Saved .mond");
+                }
+                Err(err) => self.set_toast(format!("Save failed: {err}")),
+            }
+        }
+    }
+
+    fn import_svg_dialog(&mut self) {
+        if let Some(path) = rfd::FileDialog::new()
+            .add_filter("SVG Vector", &["svg"])
+            .pick_file()
+        {
+            let next_id = self.next_layer_id();
+            match import_svg_as_layer(&path, next_id, &self.limits) {
+                Ok(layer) => {
+                    self.push_undo();
+                    let name = layer.name.clone();
+                    let tol = self.preview_quality.tessellation_tolerance();
+                    let mut parts_count = 0usize;
+                    if let Some(src) = &layer.svg_source {
+                        match CachedSvgMesh::from_svg_str(src, tol) {
+                            Ok(mesh) => {
+                                parts_count = mesh.parts.len();
+                                self.svg_cache.insert(layer.id, mesh);
+                            }
+                            Err(e) => {
+                                self.set_toast(format!("Tessellate failed: {e}"));
+                            }
+                        }
+                    }
+                    self.selected_layer_id = Some(layer.id);
+                    self.selected_block_idx = 0;
+                    self.project.layers.push(layer);
+                    self.set_toast(format!("Imported {name} ({parts_count} parts)"));
+                }
+                Err(err) => self.set_toast(format!("SVG error: {err}")),
+            }
+        }
+    }
+
     fn do_undo(&mut self) {
         if let Some(prev) = self.history.undo(&self.project) {
             self.project = prev;
+            if self
+                .selected_layer_id
+                .is_some_and(|id| !self.project.layers.iter().any(|l| l.id == id))
+            {
+                self.selected_layer_id = self.project.layers.first().map(|l| l.id);
+            }
             self.rebuild_svg_cache();
             self.set_toast("Undid last change");
         }
@@ -143,18 +263,22 @@ impl MonderApp {
     fn do_redo(&mut self) {
         if let Some(next) = self.history.redo(&self.project) {
             self.project = next;
+            if self
+                .selected_layer_id
+                .is_some_and(|id| !self.project.layers.iter().any(|l| l.id == id))
+            {
+                self.selected_layer_id = self.project.layers.first().map(|l| l.id);
+            }
             self.rebuild_svg_cache();
             self.set_toast("Redid change");
         }
     }
 
     fn duplicate_selected_layer(&mut self) {
-        let Some(pos) = self
-            .project
-            .layers
-            .iter()
-            .position(|l| l.id == self.selected_layer_id)
-        else {
+        let Some(sel_id) = self.selected_layer_id else {
+            return;
+        };
+        let Some(pos) = self.project.layers.iter().position(|l| l.id == sel_id) else {
             return;
         };
         self.push_undo();
@@ -163,47 +287,32 @@ impl MonderApp {
         copy.name = format!("{} Copy", copy.name);
         copy.x += 24.0;
         copy.y += 24.0;
-        if let Some(mesh) = self.svg_cache.get(&self.selected_layer_id).cloned() {
+        if let Some(mesh) = self.svg_cache.get(&sel_id).cloned() {
             self.svg_cache.insert(copy.id, mesh);
         }
         let new_id = copy.id;
         self.project.layers.insert(pos + 1, copy);
-        self.selected_layer_id = new_id;
+        self.selected_layer_id = Some(new_id);
         self.selected_block_idx = 0;
         self.set_toast("Duplicated layer");
     }
 
     fn delete_selected_layer(&mut self) {
-        if self.project.layers.len() <= 1 {
-            self.set_toast("Keep at least 1 layer");
+        let Some(sel_id) = self.selected_layer_id else {
             return;
-        }
-        if let Some(pos) = self
-            .project
-            .layers
-            .iter()
-            .position(|l| l.id == self.selected_layer_id)
-        {
+        };
+        if let Some(pos) = self.project.layers.iter().position(|l| l.id == sel_id) {
             self.push_undo();
             let removed = self.project.layers.remove(pos);
             self.svg_cache.remove(&removed.id);
-            let new_idx = pos.min(self.project.layers.len() - 1);
-            self.selected_layer_id = self.project.layers[new_idx].id;
+            self.selected_layer_id = if self.project.layers.is_empty() {
+                None
+            } else {
+                let new_idx = pos.min(self.project.layers.len() - 1);
+                Some(self.project.layers[new_idx].id)
+            };
             self.selected_block_idx = 0;
             self.set_toast(format!("Deleted {}", removed.name));
-        }
-    }
-
-    fn save_dialog(&mut self) {
-        if let Some(path) = rfd::FileDialog::new()
-            .add_filter("Monder Project", &["mond"])
-            .set_file_name(format!("{}.mond", self.project.name))
-            .save_file()
-        {
-            match self.project.save_atomic(&path) {
-                Ok(()) => self.set_toast("Saved .mond atomically"),
-                Err(err) => self.set_toast(format!("Save failed: {err}")),
-            }
         }
     }
 
@@ -219,18 +328,16 @@ impl MonderApp {
         }
         let name = layer.name.clone();
         self.project.layers.push(layer);
-        self.selected_layer_id = id;
+        self.selected_layer_id = Some(id);
         self.selected_block_idx = 0;
         self.set_toast(format!("Added {name}"));
     }
 
     fn unpack_selected_svg(&mut self) {
-        let Some(pos) = self
-            .project
-            .layers
-            .iter()
-            .position(|l| l.id == self.selected_layer_id)
-        else {
+        let Some(sel_id) = self.selected_layer_id else {
+            return;
+        };
+        let Some(pos) = self.project.layers.iter().position(|l| l.id == sel_id) else {
             return;
         };
         let parent = self.project.layers[pos].clone();
@@ -307,28 +414,40 @@ impl MonderApp {
         for (offset, nl) in new_layers.into_iter().enumerate() {
             self.project.layers.insert(pos + offset, nl);
         }
-        self.selected_layer_id = first_new_id;
+        self.selected_layer_id = Some(first_new_id);
         self.selected_block_idx = 0;
         self.set_toast(format!("Unpacked {} into {count} parts", parent.name));
+    }
+
+    fn open_export_dialog(&mut self) {
+        self.export_width = self.project.width;
+        self.export_height = self.project.height;
+        self.export_fps = self.project.fps.min(60);
+        self.show_export_modal = true;
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
         if ctx.wants_keyboard_input() {
             return;
         }
-        let (space, home, del, undo, redo, save, dup) = ctx.input(|i| {
-            (
-                i.key_pressed(egui::Key::Space),
-                i.key_pressed(egui::Key::Home),
-                i.key_pressed(egui::Key::Delete),
-                i.modifiers.ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::Z),
-                i.modifiers.ctrl
-                    && (i.key_pressed(egui::Key::Y)
-                        || (i.modifiers.shift && i.key_pressed(egui::Key::Z))),
-                i.modifiers.ctrl && i.key_pressed(egui::Key::S),
-                i.modifiers.ctrl && i.key_pressed(egui::Key::D),
-            )
-        });
+        let (space, home, del, new_f, open_f, imp_f, exp_f, undo, redo, save, dup) =
+            ctx.input(|i| {
+                (
+                    i.key_pressed(egui::Key::Space),
+                    i.key_pressed(egui::Key::Home),
+                    i.key_pressed(egui::Key::Delete),
+                    i.modifiers.ctrl && i.key_pressed(egui::Key::N),
+                    i.modifiers.ctrl && i.key_pressed(egui::Key::O),
+                    i.modifiers.ctrl && i.key_pressed(egui::Key::I),
+                    i.modifiers.ctrl && i.key_pressed(egui::Key::E),
+                    i.modifiers.ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::Z),
+                    i.modifiers.ctrl
+                        && (i.key_pressed(egui::Key::Y)
+                            || (i.modifiers.shift && i.key_pressed(egui::Key::Z))),
+                    i.modifiers.ctrl && i.key_pressed(egui::Key::S),
+                    i.modifiers.ctrl && i.key_pressed(egui::Key::D),
+                )
+            });
         if space {
             self.is_playing = !self.is_playing;
         }
@@ -338,6 +457,18 @@ impl MonderApp {
         if del {
             self.delete_selected_layer();
         }
+        if new_f {
+            self.new_project();
+        }
+        if open_f {
+            self.open_dialog();
+        }
+        if imp_f {
+            self.import_svg_dialog();
+        }
+        if exp_f {
+            self.open_export_dialog();
+        }
         if undo {
             self.do_undo();
         }
@@ -345,7 +476,7 @@ impl MonderApp {
             self.do_redo();
         }
         if save {
-            self.save_dialog();
+            self.save_project(false);
         }
         if dup {
             self.duplicate_selected_layer();
@@ -368,7 +499,6 @@ impl MonderApp {
             ctx.request_repaint();
         }
 
-        // Silent background auto-save every 60s
         if self.last_autosave.elapsed().as_secs() >= 60 {
             let autosave_path = std::env::temp_dir().join("monder_autosave.mond");
             let _ = self.project.save_atomic(&autosave_path);
@@ -376,13 +506,215 @@ impl MonderApp {
         }
     }
 
-    fn top_bar(&mut self, ctx: &egui::Context) {
-        egui::TopBottomPanel::top("top_bar")
-            .exact_height(46.0)
+    fn menu_bar(&mut self, ctx: &egui::Context) {
+        egui::TopBottomPanel::top("menu_bar")
+            .exact_height(26.0)
+            .frame(
+                Frame::new()
+                    .fill(theme::BG_DEEP)
+                    .inner_margin(Margin::symmetric(8, 2))
+                    .stroke(Stroke::new(1.0, theme::BORDER)),
+            )
+            .show(ctx, |ui| {
+                egui::menu::bar(ui, |ui| {
+                    ui.menu_button("File", |ui| {
+                        if ui.button("New Project            Ctrl+N").clicked() {
+                            self.new_project();
+                            ui.close_menu();
+                        }
+                        if ui.button("Open .mond...          Ctrl+O").clicked() {
+                            self.open_dialog();
+                            ui.close_menu();
+                        }
+                        if ui.button("Open Demo Scene").clicked() {
+                            self.open_demo_scene();
+                            ui.close_menu();
+                        }
+                        ui.separator();
+                        if ui.button("Save                   Ctrl+S").clicked() {
+                            self.save_project(false);
+                            ui.close_menu();
+                        }
+                        if ui.button("Save As...").clicked() {
+                            self.save_project(true);
+                            ui.close_menu();
+                        }
+                        ui.separator();
+                        if ui.button("Import SVG...          Ctrl+I").clicked() {
+                            self.import_svg_dialog();
+                            ui.close_menu();
+                        }
+                        if ui.button("Export Video...        Ctrl+E").clicked() {
+                            self.open_export_dialog();
+                            ui.close_menu();
+                        }
+                        ui.separator();
+                        if ui.button("Quit").clicked() {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
+                    });
+
+                    ui.menu_button("Edit", |ui| {
+                        if ui
+                            .add_enabled(
+                                self.history.can_undo(),
+                                egui::Button::new("Undo                   Ctrl+Z"),
+                            )
+                            .clicked()
+                        {
+                            self.do_undo();
+                            ui.close_menu();
+                        }
+                        if ui
+                            .add_enabled(
+                                self.history.can_redo(),
+                                egui::Button::new("Redo                   Ctrl+Y"),
+                            )
+                            .clicked()
+                        {
+                            self.do_redo();
+                            ui.close_menu();
+                        }
+                        ui.separator();
+                        if ui
+                            .add_enabled(
+                                self.selected_layer_id.is_some(),
+                                egui::Button::new("Duplicate Layer        Ctrl+D"),
+                            )
+                            .clicked()
+                        {
+                            self.duplicate_selected_layer();
+                            ui.close_menu();
+                        }
+                        if ui
+                            .add_enabled(
+                                self.selected_layer_id.is_some(),
+                                egui::Button::new("Delete Layer           Del"),
+                            )
+                            .clicked()
+                        {
+                            self.delete_selected_layer();
+                            ui.close_menu();
+                        }
+                    });
+
+                    ui.menu_button("Layer", |ui| {
+                        for shape in PrimitiveShape::ALL {
+                            if ui.button(format!("Add {}", shape.label())).clicked() {
+                                self.add_primitive_shape(shape);
+                                ui.close_menu();
+                            }
+                        }
+                        ui.separator();
+                        if ui.button("Unpack SVG into Parts").clicked() {
+                            self.unpack_selected_svg();
+                            ui.close_menu();
+                        }
+                    });
+
+                    ui.menu_button("Timeline", |ui| {
+                        let lbl = if self.is_playing {
+                            "Pause                  Space"
+                        } else {
+                            "Play                   Space"
+                        };
+                        if ui.button(lbl).clicked() {
+                            self.is_playing = !self.is_playing;
+                            ui.close_menu();
+                        }
+                        if ui.button("Go to Start            Home").clicked() {
+                            self.current_time_sec = 0.0;
+                            ui.close_menu();
+                        }
+                        ui.separator();
+                        ui.label(
+                            egui::RichText::new("Duration")
+                                .size(11.0)
+                                .color(theme::TEXT_MUTED),
+                        );
+                        for secs in [4.0, 5.0, 8.0, 12.0, 20.0] {
+                            if ui
+                                .selectable_label(
+                                    (self.project.duration_sec - secs).abs() < 0.01,
+                                    format!("{secs:.0} seconds"),
+                                )
+                                .clicked()
+                            {
+                                self.project.duration_sec = secs;
+                                ui.close_menu();
+                            }
+                        }
+                    });
+
+                    ui.menu_button("View", |ui| {
+                        let prev_q = self.preview_quality;
+                        if ui
+                            .selectable_value(
+                                &mut self.preview_quality,
+                                PreviewQuality::Full,
+                                "Preview: Full",
+                            )
+                            .clicked()
+                        {
+                            ui.close_menu();
+                        }
+                        if ui
+                            .selectable_value(
+                                &mut self.preview_quality,
+                                PreviewQuality::Half,
+                                "Preview: Half (Fast)",
+                            )
+                            .clicked()
+                        {
+                            ui.close_menu();
+                        }
+                        if self.preview_quality != prev_q {
+                            self.rebuild_svg_cache();
+                        }
+                        ui.separator();
+                        for (label, w, h) in [
+                            ("16:9 1080p (1920x1080)", 1920, 1080),
+                            ("9:16 Vertical (1080x1920)", 1080, 1920),
+                            ("1:1 Square (1080x1080)", 1080, 1080),
+                            ("720p Fast (1280x720)", 1280, 720),
+                        ] {
+                            if ui.button(label).clicked() {
+                                self.project.width = w;
+                                self.project.height = h;
+                                ui.close_menu();
+                            }
+                        }
+                    });
+
+                    ui.menu_button("Help", |ui| {
+                        if ui.button("Keyboard Shortcuts").clicked() {
+                            self.show_shortcuts_modal = true;
+                            ui.close_menu();
+                        }
+                        if ui.button("About Monder").clicked() {
+                            self.show_about_modal = true;
+                            ui.close_menu();
+                        }
+                    });
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            egui::RichText::new(format!("{}.mond", self.project.name))
+                                .size(11.0)
+                                .color(theme::TEXT_MUTED),
+                        );
+                    });
+                });
+            });
+    }
+
+    fn tool_bar(&mut self, ctx: &egui::Context) {
+        egui::TopBottomPanel::top("tool_bar")
+            .exact_height(40.0)
             .frame(
                 Frame::new()
                     .fill(theme::BG_PANEL)
-                    .inner_margin(Margin::symmetric(12, 6))
+                    .inner_margin(Margin::symmetric(12, 4))
                     .stroke(Stroke::new(1.0, theme::BORDER)),
             )
             .show(ctx, |ui| {
@@ -390,55 +722,44 @@ impl MonderApp {
                     ui.label(
                         egui::RichText::new("M")
                             .strong()
-                            .size(18.0)
+                            .size(16.0)
                             .color(theme::TEAL),
                     );
                     ui.label(
                         egui::RichText::new("Monder")
                             .strong()
-                            .size(16.0)
+                            .size(14.0)
                             .color(theme::TEXT_PRIMARY),
                     );
-                    ui.label(
-                        egui::RichText::new("v1.0.0")
-                            .size(11.0)
-                            .color(theme::TEXT_MUTED),
-                    );
-                    ui.add_space(10.0);
+                    ui.separator();
 
-                    if ui.button("Import SVG").clicked() {
-                        if let Some(path) = rfd::FileDialog::new()
-                            .add_filter("SVG Vector", &["svg"])
-                            .pick_file()
-                        {
-                            let next_id = self.next_layer_id();
-                            match import_svg_as_layer(&path, next_id, &self.limits) {
-                                Ok(layer) => {
-                                    self.push_undo();
-                                    let name = layer.name.clone();
-                                    let tol = self.preview_quality.tessellation_tolerance();
-                                    let mut parts_count = 0usize;
-                                    if let Some(src) = &layer.svg_source {
-                                        match CachedSvgMesh::from_svg_str(src, tol) {
-                                            Ok(mesh) => {
-                                                parts_count = mesh.parts.len();
-                                                self.svg_cache.insert(layer.id, mesh);
-                                            }
-                                            Err(e) => {
-                                                self.set_toast(format!("Tessellate failed: {e}"));
-                                            }
-                                        }
-                                    }
-                                    self.selected_layer_id = layer.id;
-                                    self.selected_block_idx = 0;
-                                    self.project.layers.push(layer);
-                                    self.set_toast(format!(
-                                        "Imported {name} ({parts_count} parts)"
-                                    ));
-                                }
-                                Err(err) => self.set_toast(format!("SVG error: {err}")),
-                            }
-                        }
+                    if ui
+                        .button("New")
+                        .on_hover_text("New blank project (Ctrl+N)")
+                        .clicked()
+                    {
+                        self.new_project();
+                    }
+                    if ui
+                        .button("Open")
+                        .on_hover_text("Open .mond (Ctrl+O)")
+                        .clicked()
+                    {
+                        self.open_dialog();
+                    }
+                    if ui
+                        .button("Save")
+                        .on_hover_text("Save .mond (Ctrl+S)")
+                        .clicked()
+                    {
+                        self.save_project(false);
+                    }
+                    if ui
+                        .button("Import SVG")
+                        .on_hover_text("Import SVG file (Ctrl+I)")
+                        .clicked()
+                    {
+                        self.import_svg_dialog();
                     }
 
                     ui.menu_button("+ Shape", |ui| {
@@ -450,56 +771,22 @@ impl MonderApp {
                         }
                     });
 
-                    if ui.button("Open").clicked() {
-                        if let Some(path) = rfd::FileDialog::new()
-                            .add_filter("Monder Project", &["mond"])
-                            .pick_file()
-                        {
-                            match Project::load_checked(&path, &self.limits) {
-                                Ok(proj) => {
-                                    self.push_undo();
-                                    self.selected_layer_id =
-                                        proj.layers.first().map(|l| l.id).unwrap_or(1);
-                                    self.selected_block_idx = 0;
-                                    self.project = proj;
-                                    self.current_time_sec = 0.0;
-                                    self.rebuild_svg_cache();
-                                    self.set_toast("Opened .mond project");
-                                }
-                                Err(err) => self.set_toast(format!("Open failed: {err}")),
-                            }
-                        }
-                    }
-
-                    if ui.button("Save").clicked() {
-                        self.save_dialog();
-                    }
-
-                    if ui
-                        .add_enabled(self.history.can_undo(), egui::Button::new("Undo"))
-                        .clicked()
-                    {
-                        self.do_undo();
-                    }
-                    if ui
-                        .add_enabled(self.history.can_redo(), egui::Button::new("Redo"))
-                        .clicked()
-                    {
-                        self.do_redo();
-                    }
-
                     ui.separator();
 
                     let play_label = if self.is_playing { "Pause" } else { "Play" };
-                    if ui.button(play_label).clicked() {
+                    if ui.button(play_label).on_hover_text("Space").clicked() {
                         self.is_playing = !self.is_playing;
                     }
-                    if ui.button("Reset").clicked() {
+                    if ui
+                        .button("|<")
+                        .on_hover_text("Go to start (Home)")
+                        .clicked()
+                    {
                         self.current_time_sec = 0.0;
                     }
                     ui.label(
                         egui::RichText::new(format!(
-                            "{:05.2}/{:05.2}s",
+                            "{:05.2} / {:05.2}s",
                             self.current_time_sec, self.project.duration_sec
                         ))
                         .monospace()
@@ -516,32 +803,6 @@ impl MonderApp {
                         self.rebuild_svg_cache();
                     }
 
-                    ui.menu_button(
-                        format!("{}x{}", self.project.width, self.project.height),
-                        |ui| {
-                            if ui.button("16:9 1080p (1920x1080)").clicked() {
-                                self.project.width = 1920;
-                                self.project.height = 1080;
-                                ui.close_menu();
-                            }
-                            if ui.button("9:16 Vertical (1080x1920)").clicked() {
-                                self.project.width = 1080;
-                                self.project.height = 1920;
-                                ui.close_menu();
-                            }
-                            if ui.button("1:1 Square (1080x1080)").clicked() {
-                                self.project.width = 1080;
-                                self.project.height = 1080;
-                                ui.close_menu();
-                            }
-                            if ui.button("720p Fast (1280x720)").clicked() {
-                                self.project.width = 1280;
-                                self.project.height = 720;
-                                ui.close_menu();
-                            }
-                        },
-                    );
-
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let export_btn = egui::Button::new(
                             egui::RichText::new("Export").strong().color(theme::BG_DEEP),
@@ -549,14 +810,64 @@ impl MonderApp {
                         .fill(theme::TEAL)
                         .corner_radius(CornerRadius::same(6));
                         if ui.add(export_btn).clicked() {
-                            self.export_width = self.project.width;
-                            self.export_height = self.project.height;
-                            self.export_fps = self.project.fps.min(60);
-                            self.show_export_modal = true;
+                            self.open_export_dialog();
                         }
                     });
                 });
             });
+    }
+
+    fn info_modals(&mut self, ctx: &egui::Context) {
+        if self.show_about_modal {
+            let mut open = self.show_about_modal;
+            egui::Window::new("About Monder")
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(false)
+                .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+                .show(ctx, |ui| {
+                    ui.label(egui::RichText::new("Monder v1.1.0").strong().size(16.0));
+                    ui.label("Lightweight pure-Rust 2D vector animation app (OpenGL 3.3).");
+                    ui.label(
+                        egui::RichText::new("License: Apache-2.0  |  github.com/mkak1/monder")
+                            .size(11.0)
+                            .color(theme::TEXT_MUTED),
+                    );
+                });
+            self.show_about_modal = open;
+        }
+        if self.show_shortcuts_modal {
+            let mut open = self.show_shortcuts_modal;
+            egui::Window::new("Keyboard Shortcuts")
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(false)
+                .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+                .show(ctx, |ui| {
+                    for (k, d) in [
+                        ("Ctrl+N", "New blank project"),
+                        ("Ctrl+O", "Open .mond project"),
+                        ("Ctrl+S", "Save .mond project"),
+                        ("Ctrl+I", "Import SVG"),
+                        ("Ctrl+E", "Export video / PNG sequence"),
+                        ("Ctrl+Z / Ctrl+Y", "Undo / Redo"),
+                        ("Ctrl+D", "Duplicate selected layer"),
+                        ("Delete", "Delete selected layer"),
+                        ("Space", "Play / Pause"),
+                        ("Home", "Go to 00:00"),
+                    ] {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new(format!("{k:16}"))
+                                    .monospace()
+                                    .color(theme::TEAL),
+                            );
+                            ui.label(d);
+                        });
+                    }
+                });
+            self.show_shortcuts_modal = open;
+        }
     }
 
     fn export_modal(&mut self, ctx: &egui::Context) {
@@ -694,24 +1005,26 @@ impl MonderApp {
                     );
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
-                            .small_button("Del")
-                            .on_hover_text("Delete layer")
+                            .add_enabled(
+                                self.selected_layer_id.is_some(),
+                                egui::Button::new("Del").small(),
+                            )
                             .clicked()
                         {
                             do_delete = true;
                         }
                         if ui
-                            .small_button("Dup")
-                            .on_hover_text("Duplicate layer (Ctrl+D)")
+                            .add_enabled(
+                                self.selected_layer_id.is_some(),
+                                egui::Button::new("Dup").small(),
+                            )
                             .clicked()
                         {
                             do_duplicate = true;
                         }
                         let can_unpack = self
-                            .project
-                            .layers
-                            .iter()
-                            .find(|l| l.id == self.selected_layer_id)
+                            .selected_layer_id
+                            .and_then(|id| self.project.layers.iter().find(|l| l.id == id))
                             .and_then(|l| {
                                 if l.svg_part_index.is_some() {
                                     return None;
@@ -725,76 +1038,69 @@ impl MonderApp {
                     });
                 });
 
-                ui.add_space(6.0);
+                ui.add_space(8.0);
 
-                let folder_label = if self.svg_folder_expanded {
-                    format!("v  {}.svg", self.project.name)
-                } else {
-                    format!(">  {}.svg", self.project.name)
-                };
-                if ui
-                    .selectable_label(
-                        false,
-                        egui::RichText::new(folder_label).color(theme::TEXT_PRIMARY),
-                    )
-                    .clicked()
-                {
-                    self.svg_folder_expanded = !self.svg_folder_expanded;
+                if self.project.layers.is_empty() {
+                    ui.label(
+                        egui::RichText::new("No layers yet.")
+                            .size(12.0)
+                            .color(theme::TEXT_MUTED),
+                    );
+                    ui.label(
+                        egui::RichText::new("Use Import SVG or + Shape.")
+                            .size(11.0)
+                            .color(theme::TEXT_MUTED),
+                    );
+                    return;
                 }
 
-                if self.svg_folder_expanded {
-                    ui.add_space(4.0);
-                    ScrollArea::vertical()
-                        .id_salt("layers_scroll")
-                        .show(ui, |ui| {
-                            for layer in &mut self.project.layers {
-                                ui.horizontal(|ui| {
-                                    let indent = if layer.svg_part_index.is_some() {
-                                        20.0
-                                    } else {
-                                        10.0
-                                    };
-                                    ui.add_space(indent);
-                                    let selected = self.selected_layer_id == layer.id;
-                                    let name = if layer.instance_count > 1 {
-                                        format!("{} ({}x)", layer.name, layer.instance_count)
-                                    } else {
-                                        layer.name.clone()
-                                    };
-                                    let text_color = if selected {
-                                        theme::TEAL
-                                    } else if layer.visible {
-                                        theme::TEXT_PRIMARY
-                                    } else {
-                                        theme::TEXT_MUTED
-                                    };
-                                    if ui
-                                        .selectable_label(
-                                            selected,
-                                            egui::RichText::new(name).color(text_color),
-                                        )
-                                        .clicked()
-                                    {
-                                        self.selected_layer_id = layer.id;
-                                        self.selected_block_idx = 0;
-                                    }
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            let eye = if layer.visible { "ON" } else { "OFF" };
-                                            if ui
-                                                .small_button(eye)
-                                                .on_hover_text("Toggle visibility")
-                                                .clicked()
-                                            {
-                                                layer.visible = !layer.visible;
-                                            }
-                                        },
-                                    );
-                                });
-                            }
-                        });
-                }
+                ScrollArea::vertical()
+                    .id_salt("layers_scroll")
+                    .show(ui, |ui| {
+                        for layer in &mut self.project.layers {
+                            ui.horizontal(|ui| {
+                                if layer.svg_part_index.is_some() {
+                                    ui.add_space(14.0);
+                                }
+                                let selected = self.selected_layer_id == Some(layer.id);
+                                let name = if layer.instance_count > 1 {
+                                    format!("{} ({}x)", layer.name, layer.instance_count)
+                                } else {
+                                    layer.name.clone()
+                                };
+                                let text_color = if selected {
+                                    theme::TEAL
+                                } else if layer.visible {
+                                    theme::TEXT_PRIMARY
+                                } else {
+                                    theme::TEXT_MUTED
+                                };
+                                if ui
+                                    .selectable_label(
+                                        selected,
+                                        egui::RichText::new(name).color(text_color),
+                                    )
+                                    .clicked()
+                                {
+                                    self.selected_layer_id = Some(layer.id);
+                                    self.selected_block_idx = 0;
+                                }
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        let eye = if layer.visible { "ON" } else { "OFF" };
+                                        if ui
+                                            .small_button(eye)
+                                            .on_hover_text("Toggle visibility")
+                                            .clicked()
+                                        {
+                                            layer.visible = !layer.visible;
+                                        }
+                                    },
+                                );
+                            });
+                        }
+                    });
             });
 
         if do_unpack {
@@ -838,13 +1144,15 @@ impl MonderApp {
                 });
                 ui.add_space(6.0);
 
-                let Some(layer) = self
-                    .project
-                    .layers
-                    .iter_mut()
-                    .find(|l| l.id == self.selected_layer_id)
-                else {
-                    ui.label(egui::RichText::new("Select a layer").color(theme::TEXT_MUTED));
+                let Some(sel_id) = self.selected_layer_id else {
+                    ui.label(
+                        egui::RichText::new("Select or add a layer to edit its properties.")
+                            .size(12.0)
+                            .color(theme::TEXT_MUTED),
+                    );
+                    return;
+                };
+                let Some(layer) = self.project.layers.iter_mut().find(|l| l.id == sel_id) else {
                     return;
                 };
 
@@ -979,18 +1287,14 @@ impl MonderApp {
                     let cached_tris: usize =
                         self.svg_cache.values().map(|m| m.total_triangles()).sum();
                     let text = format!(
-                        "{:.0} FPS  |  {}  |  {} objects  |  SVG tris: {}  |  {}x{}  |  Quality: {}",
+                        "{:.0} FPS  |  {}  |  {} objects  |  SVG tris: {}  |  {}x{}  |  {} FPS proj",
                         self.stats.fps,
                         self.stats.backend_label,
                         self.project.total_objects(),
                         cached_tris,
                         self.project.width,
                         self.project.height,
-                        if self.preview_quality == PreviewQuality::Full {
-                            "Full"
-                        } else {
-                            "Half"
-                        }
+                        self.project.fps
                     );
                     ui.label(
                         egui::RichText::new(text)
@@ -1015,8 +1319,8 @@ impl MonderApp {
 
         egui::TopBottomPanel::bottom("timeline_panel")
             .resizable(true)
-            .default_height(205.0)
-            .min_height(120.0)
+            .default_height(195.0)
+            .min_height(115.0)
             .max_height(420.0)
             .frame(
                 Frame::new()
@@ -1096,12 +1400,12 @@ impl MonderApp {
                             bottom_y = row_rect.bottom().min(track_clip.bottom());
 
                             if row_resp.clicked() {
-                                self.selected_layer_id = layer.id;
+                                self.selected_layer_id = Some(layer.id);
                                 self.selected_block_idx = 0;
                             }
 
                             let row_painter = ui.painter();
-                            let is_sel_layer = layer.id == self.selected_layer_id;
+                            let is_sel_layer = self.selected_layer_id == Some(layer.id);
                             let title_color = if is_sel_layer {
                                 theme::TEAL
                             } else if layer.visible {
@@ -1149,7 +1453,7 @@ impl MonderApp {
                                     Sense::click_and_drag(),
                                 );
                                 if pill_resp.clicked() || pill_resp.drag_started() {
-                                    self.selected_layer_id = layer.id;
+                                    self.selected_layer_id = Some(layer.id);
                                     self.selected_block_idx = bi;
                                     if let Some(p) = pill_resp.interact_pointer_pos() {
                                         let mode = if (pill.right() - p.x) < 10.0 {
@@ -1228,6 +1532,7 @@ impl MonderApp {
     fn canvas_viewport(&mut self, ctx: &egui::Context) {
         let frame_idx = (self.current_time_sec * self.project.fps as f32) as u64;
         let evaluated = evaluate_frame(&self.project, frame_idx);
+        let is_demo = self.is_demo_project();
         self.hit_boxes.clear();
 
         egui::CentralPanel::default()
@@ -1256,135 +1561,141 @@ impl MonderApp {
                 );
                 painter.rect_filled(rect, CornerRadius::same(6), bg);
 
-                // Stars (layer 4)
-                if let Some(stars_eval) = evaluated.layers.iter().find(|l| l.id == 4) {
-                    let star_pulse = stars_eval.opacity;
-                    for (i, &(sx, sy, r)) in self.star_positions.iter().enumerate() {
-                        let flicker =
-                            0.45 + 0.55 * ((self.current_time_sec * 3.0 + i as f32).sin());
-                        let alpha = (flicker * star_pulse * 210.0) as u8;
-                        let pos = Pos2::new(rect.left() + sx * w, rect.top() + sy * h);
-                        painter.circle_filled(
-                            pos,
-                            r,
-                            Color32::from_rgba_unmultiplied(235, 246, 255, alpha),
-                        );
-                    }
+                // Subtle empty-state guide on blank new project
+                if self.project.layers.is_empty() {
+                    painter.text(
+                        rect.center() - Vec2::new(0.0, 10.0),
+                        Align2::CENTER_CENTER,
+                        "Empty Canvas",
+                        FontId::proportional(18.0),
+                        theme::TEXT_MUTED,
+                    );
+                    painter.text(
+                        rect.center() + Vec2::new(0.0, 14.0),
+                        Align2::CENTER_CENTER,
+                        "Click Import SVG, + Shape, or File -> Open Demo Scene",
+                        FontId::proportional(12.0),
+                        Color32::from_rgb(0x6B, 0x72, 0x80),
+                    );
                 }
 
-                // Sun & layered mountains (layer 3)
-                if evaluated.layers.iter().any(|l| l.id == 3) {
-                    let sun_pos = Pos2::new(rect.left() + w * 0.66, rect.top() + h * 0.63);
-                    painter.circle_filled(
-                        sun_pos,
-                        h * 0.19,
-                        Color32::from_rgba_unmultiplied(255, 130, 100, 22),
-                    );
-                    painter.circle_filled(
-                        sun_pos,
-                        h * 0.145,
-                        Color32::from_rgba_unmultiplied(255, 130, 100, 48),
-                    );
-                    painter.circle_filled(sun_pos, h * 0.105, Color32::from_rgb(255, 132, 104));
-
-                    let far_peaks: &[(&[(f32, f32)], Color32)] = &[
-                        (
-                            &[(0.0, 1.0), (0.20, 0.56), (0.48, 1.0)],
-                            Color32::from_rgb(0x23, 0x45, 0x59),
-                        ),
-                        (
-                            &[(0.34, 1.0), (0.58, 0.60), (0.86, 1.0)],
-                            Color32::from_rgb(0x23, 0x45, 0x59),
-                        ),
-                        (
-                            &[(0.66, 1.0), (0.89, 0.52), (1.0, 0.68), (1.0, 1.0)],
-                            Color32::from_rgb(0x1E, 0x3C, 0x4E),
-                        ),
-                        (
-                            &[(0.0, 0.72), (0.14, 0.66), (0.36, 1.0), (0.0, 1.0)],
-                            Color32::from_rgb(0x17, 0x2F, 0x3E),
-                        ),
-                        (
-                            &[(0.24, 1.0), (0.52, 0.72), (0.80, 1.0)],
-                            Color32::from_rgb(0x14, 0x29, 0x37),
-                        ),
-                        (
-                            &[(0.62, 1.0), (0.84, 0.68), (1.0, 0.80), (1.0, 1.0)],
-                            Color32::from_rgb(0x12, 0x24, 0x31),
-                        ),
-                    ];
-                    for &(pts, color) in far_peaks {
-                        let screen_pts = pts
-                            .iter()
-                            .map(|&(px, py)| Pos2::new(rect.left() + w * px, rect.top() + h * py))
-                            .collect();
-                        painter.add(egui::Shape::convex_polygon(screen_pts, color, Stroke::NONE));
-                    }
-                }
-
-                // Rocket (layer 1)
-                if let Some(rocket_eval) = evaluated.layers.iter().find(|l| l.id == 1) {
-                    let t = (self.current_time_sec / self.project.duration_sec).clamp(0.0, 1.0);
-                    let rx_off = rocket_eval.x - 420.0;
-                    let ry_off = rocket_eval.y - 312.0;
-                    let r_scale = rocket_eval.scale;
-
-                    let mut prev = None;
-                    for step in 0..=24 {
-                        let s = step as f32 / 24.0;
-                        let px = rect.left() + w * (0.10 + 0.78 * s);
-                        let py = rect.top() + h * (0.64 - 0.30 * (s * std::f32::consts::PI).sin());
-                        let cur = Pos2::new(px, py);
-                        if let Some(p) = prev {
-                            if step % 2 == 0 {
-                                painter.line_segment(
-                                    [p, cur],
-                                    Stroke::new(1.5, Color32::from_white_alpha(120)),
-                                );
-                            }
+                if is_demo {
+                    if let Some(stars_eval) = evaluated.layers.iter().find(|l| l.id == 4) {
+                        let star_pulse = stars_eval.opacity;
+                        for (i, &(sx, sy, r)) in self.star_positions.iter().enumerate() {
+                            let flicker =
+                                0.45 + 0.55 * ((self.current_time_sec * 3.0 + i as f32).sin());
+                            let alpha = (flicker * star_pulse * 210.0) as u8;
+                            let pos = Pos2::new(rect.left() + sx * w, rect.top() + sy * h);
+                            painter.circle_filled(
+                                pos,
+                                r,
+                                Color32::from_rgba_unmultiplied(235, 246, 255, alpha),
+                            );
                         }
-                        prev = Some(cur);
                     }
 
-                    let rc = Pos2::new(
-                        rect.left() + w * (0.16 + 0.68 * t) + rx_off * 0.25,
-                        rect.top()
-                            + h * (0.64 - 0.30 * (t * std::f32::consts::PI).sin())
-                            + ry_off * 0.25,
-                    );
-                    let rsz = 26.0 * r_scale;
-                    let sel_rect = Rect::from_center_size(rc, Vec2::splat(rsz * 2.5));
-                    self.hit_boxes.push((1, sel_rect));
-
-                    if self.selected_layer_id == 1 {
-                        painter.rect_stroke(
-                            sel_rect,
-                            CornerRadius::same(2),
-                            Stroke::new(1.5, theme::TEAL),
-                            StrokeKind::Outside,
+                    if evaluated.layers.iter().any(|l| l.id == 3) {
+                        let sun_pos = Pos2::new(rect.left() + w * 0.66, rect.top() + h * 0.63);
+                        painter.circle_filled(
+                            sun_pos,
+                            h * 0.19,
+                            Color32::from_rgba_unmultiplied(255, 130, 100, 22),
                         );
+                        painter.circle_filled(
+                            sun_pos,
+                            h * 0.145,
+                            Color32::from_rgba_unmultiplied(255, 130, 100, 48),
+                        );
+                        painter.circle_filled(sun_pos, h * 0.105, Color32::from_rgb(255, 132, 104));
+
+                        let far_peaks: &[(&[(f32, f32)], Color32)] = &[
+                            (
+                                &[(0.0, 1.0), (0.20, 0.56), (0.48, 1.0)],
+                                Color32::from_rgb(0x23, 0x45, 0x59),
+                            ),
+                            (
+                                &[(0.34, 1.0), (0.58, 0.60), (0.86, 1.0)],
+                                Color32::from_rgb(0x23, 0x45, 0x59),
+                            ),
+                            (
+                                &[(0.66, 1.0), (0.89, 0.52), (1.0, 0.68), (1.0, 1.0)],
+                                Color32::from_rgb(0x1E, 0x3C, 0x4E),
+                            ),
+                            (
+                                &[(0.0, 0.72), (0.14, 0.66), (0.36, 1.0), (0.0, 1.0)],
+                                Color32::from_rgb(0x17, 0x2F, 0x3E),
+                            ),
+                            (
+                                &[(0.24, 1.0), (0.52, 0.72), (0.80, 1.0)],
+                                Color32::from_rgb(0x14, 0x29, 0x37),
+                            ),
+                            (
+                                &[(0.62, 1.0), (0.84, 0.68), (1.0, 0.80), (1.0, 1.0)],
+                                Color32::from_rgb(0x12, 0x24, 0x31),
+                            ),
+                        ];
+                        for &(pts, color) in far_peaks {
+                            let screen_pts = pts
+                                .iter()
+                                .map(|&(px, py)| {
+                                    Pos2::new(rect.left() + w * px, rect.top() + h * py)
+                                })
+                                .collect();
+                            painter.add(egui::Shape::convex_polygon(
+                                screen_pts,
+                                color,
+                                Stroke::NONE,
+                            ));
+                        }
                     }
 
-                    let tail = Pos2::new(rc.x - rsz * 0.7, rc.y + rsz * 0.55);
-                    painter.circle_filled(
-                        tail,
-                        rsz * 0.38,
-                        Color32::from_rgba_unmultiplied(0x2D, 0xD4, 0xBF, 110),
-                    );
-                    painter.circle_filled(tail, rsz * 0.2, theme::TEAL);
+                    if let Some(rocket_eval) = evaluated.layers.iter().find(|l| l.id == 1) {
+                        let t = (self.current_time_sec / self.project.duration_sec).clamp(0.0, 1.0);
+                        let rx_off = rocket_eval.x - 420.0;
+                        let ry_off = rocket_eval.y - 312.0;
+                        let r_scale = rocket_eval.scale;
 
-                    let nose = Pos2::new(rc.x + rsz * 0.9, rc.y - rsz * 0.6);
-                    let left_wing = Pos2::new(rc.x - rsz * 0.7, rc.y + rsz * 0.1);
-                    let right_wing = Pos2::new(rc.x - rsz * 0.2, rc.y + rsz * 0.8);
-                    painter.add(egui::Shape::convex_polygon(
-                        vec![nose, left_wing, right_wing],
-                        Color32::from_rgb(245, 245, 248),
-                        Stroke::new(1.5, theme::CORAL),
-                    ));
-                    painter.circle_filled(rc, rsz * 0.22, Color32::from_rgb(56, 130, 165));
+                        let rc = Pos2::new(
+                            rect.left() + w * (0.16 + 0.68 * t) + rx_off * 0.25,
+                            rect.top()
+                                + h * (0.64 - 0.30 * (t * std::f32::consts::PI).sin())
+                                + ry_off * 0.25,
+                        );
+                        let rsz = 26.0 * r_scale;
+                        let sel_rect = Rect::from_center_size(rc, Vec2::splat(rsz * 2.5));
+                        self.hit_boxes.push((1, sel_rect));
+
+                        if self.selected_layer_id == Some(1) {
+                            painter.rect_stroke(
+                                sel_rect,
+                                CornerRadius::same(2),
+                                Stroke::new(1.5, theme::TEAL),
+                                StrokeKind::Outside,
+                            );
+                        }
+
+                        let tail = Pos2::new(rc.x - rsz * 0.7, rc.y + rsz * 0.55);
+                        painter.circle_filled(
+                            tail,
+                            rsz * 0.38,
+                            Color32::from_rgba_unmultiplied(0x2D, 0xD4, 0xBF, 110),
+                        );
+                        painter.circle_filled(tail, rsz * 0.2, theme::TEAL);
+
+                        let nose = Pos2::new(rc.x + rsz * 0.9, rc.y - rsz * 0.6);
+                        let left_wing = Pos2::new(rc.x - rsz * 0.7, rc.y + rsz * 0.1);
+                        let right_wing = Pos2::new(rc.x - rsz * 0.2, rc.y + rsz * 0.8);
+                        painter.add(egui::Shape::convex_polygon(
+                            vec![nose, left_wing, right_wing],
+                            Color32::from_rgb(245, 245, 248),
+                            Stroke::new(1.5, theme::CORAL),
+                        ));
+                        painter.circle_filled(rc, rsz * 0.22, Color32::from_rgb(56, 130, 165));
+                    }
                 }
 
-                // Imported SVGs, shapes & unpacked parts
+                // Render imported SVGs, shapes & unpacked parts
                 for eval in &evaluated.layers {
                     let Some(layer) = self.project.layers.iter().find(|l| l.id == eval.id) else {
                         continue;
@@ -1455,7 +1766,7 @@ impl MonderApp {
                             Pos2::new(max_sx, max_sy),
                         );
                         self.hit_boxes.push((eval.id, bbox));
-                        if self.selected_layer_id == eval.id {
+                        if self.selected_layer_id == Some(eval.id) {
                             painter.rect_stroke(
                                 bbox,
                                 CornerRadius::same(2),
@@ -1479,9 +1790,11 @@ impl MonderApp {
                             if canvas_resp.drag_started() {
                                 self.push_undo();
                             }
-                            self.selected_layer_id = id;
+                            self.selected_layer_id = Some(id);
                             self.selected_block_idx = 0;
                             self.canvas_drag_layer = Some(id);
+                        } else if canvas_resp.clicked() {
+                            self.selected_layer_id = None;
                         }
                     }
                 }
@@ -1489,7 +1802,7 @@ impl MonderApp {
                     if let Some(id) = self.canvas_drag_layer {
                         let delta = canvas_resp.drag_delta();
                         if let Some(layer) = self.project.layers.iter_mut().find(|l| l.id == id) {
-                            let mult = if id == 1 { 4.0 } else { 2.0 };
+                            let mult = if id == 1 && is_demo { 4.0 } else { 2.0 };
                             layer.x += delta.x * mult;
                             layer.y += delta.y * mult;
                         }
@@ -1526,11 +1839,13 @@ impl eframe::App for MonderApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.handle_shortcuts(ctx);
         self.tick_playback(ctx);
-        self.top_bar(ctx);
+        self.menu_bar(ctx);
+        self.tool_bar(ctx);
         self.layers_panel(ctx);
         self.inspector_panel(ctx);
         self.timeline_and_status(ctx);
         self.canvas_viewport(ctx);
         self.export_modal(ctx);
+        self.info_modals(ctx);
     }
 }
