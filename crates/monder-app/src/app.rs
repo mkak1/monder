@@ -4,9 +4,7 @@ use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Frame, Margin, Pos2, Rect, Sense, Stroke,
     StrokeKind, Vec2,
 };
-use monder_core::{
-    evaluate_frame, svg::import_svg_as_layer, Easing, Limits, MotionKind, Project,
-};
+use monder_core::{evaluate_frame, svg::import_svg_as_layer, Easing, Limits, MotionKind, Project};
 use monder_render::{PreviewQuality, RenderStats};
 
 use crate::theme;
@@ -116,14 +114,8 @@ impl MonderApp {
                             .add_filter("SVG Vector", &["svg"])
                             .pick_file()
                         {
-                            let next_id = self
-                                .project
-                                .layers
-                                .iter()
-                                .map(|l| l.id)
-                                .max()
-                                .unwrap_or(0)
-                                + 1;
+                            let next_id =
+                                self.project.layers.iter().map(|l| l.id).max().unwrap_or(0) + 1;
                             match import_svg_as_layer(&path, next_id, &self.limits) {
                                 Ok(layer) => {
                                     let name = layer.name.clone();
@@ -193,9 +185,7 @@ impl MonderApp {
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let export_btn = egui::Button::new(
-                            egui::RichText::new("Export")
-                                .strong()
-                                .color(theme::BG_DEEP),
+                            egui::RichText::new("Export").strong().color(theme::BG_DEEP),
                         )
                         .fill(theme::TEAL)
                         .corner_radius(CornerRadius::same(6));
@@ -289,7 +279,11 @@ impl MonderApp {
                     return;
                 };
 
-                ui.label(egui::RichText::new("Transform").color(theme::TEXT_MUTED).size(12.0));
+                ui.label(
+                    egui::RichText::new("Transform")
+                        .color(theme::TEXT_MUTED)
+                        .size(12.0),
+                );
                 ui.add(egui::Slider::new(&mut layer.x, -400.0..=1200.0).text("X"));
                 ui.add(egui::Slider::new(&mut layer.y, -400.0..=800.0).text("Y"));
                 ui.add(egui::Slider::new(&mut layer.scale, 0.2..=2.5).text("Scale"));
@@ -325,7 +319,11 @@ impl MonderApp {
                         });
 
                     ui.add_space(10.0);
-                    ui.label(egui::RichText::new("Easing").color(theme::TEXT_MUTED).size(12.0));
+                    ui.label(
+                        egui::RichText::new("Easing")
+                            .color(theme::TEXT_MUTED)
+                            .size(12.0),
+                    );
                     egui::ComboBox::from_id_salt("easing_combo")
                         .selected_text(first_block.easing.label())
                         .width(205.0)
@@ -374,7 +372,11 @@ impl MonderApp {
                             "Half"
                         }
                     );
-                    ui.label(egui::RichText::new(text).size(11.0).color(theme::TEXT_MUTED));
+                    ui.label(
+                        egui::RichText::new(text)
+                            .size(11.0)
+                            .color(theme::TEXT_MUTED),
+                    );
 
                     if let Some((msg, at)) = &self.status_toast {
                         if at.elapsed().as_secs_f32() < 4.0 {
@@ -477,7 +479,11 @@ impl MonderApp {
         let evaluated = evaluate_frame(&self.project, frame_idx);
 
         egui::CentralPanel::default()
-            .frame(Frame::new().fill(theme::BG_DEEP).inner_margin(Margin::same(18)))
+            .frame(
+                Frame::new()
+                    .fill(theme::BG_DEEP)
+                    .inner_margin(Margin::same(18)),
+            )
             .show(ctx, |ui| {
                 let avail = ui.available_size();
                 let aspect = self.project.width as f32 / self.project.height.max(1) as f32;
@@ -492,7 +498,11 @@ impl MonderApp {
                 let painter = ui.painter_at(rect);
 
                 // Twilight sky backdrop
-                painter.rect_filled(rect, CornerRadius::same(6), Color32::from_rgb(0x16, 0x26, 0x36));
+                painter.rect_filled(
+                    rect,
+                    CornerRadius::same(6),
+                    Color32::from_rgb(0x16, 0x26, 0x36),
+                );
 
                 // Stars (500 deterministic instances)
                 let star_pulse = evaluated
@@ -505,12 +515,20 @@ impl MonderApp {
                     let flicker = 0.5 + 0.5 * ((self.current_time_sec * 3.0 + i as f32).sin());
                     let alpha = (flicker * star_pulse * 220.0) as u8;
                     let pos = Pos2::new(rect.left() + sx * w, rect.top() + sy * h);
-                    painter.circle_filled(pos, r, Color32::from_rgba_unmultiplied(240, 248, 255, alpha));
+                    painter.circle_filled(
+                        pos,
+                        r,
+                        Color32::from_rgba_unmultiplied(240, 248, 255, alpha),
+                    );
                 }
 
                 // Glowing sun
                 let sun_pos = Pos2::new(rect.left() + w * 0.66, rect.top() + h * 0.64);
-                painter.circle_filled(sun_pos, h * 0.16, Color32::from_rgba_unmultiplied(255, 130, 100, 40));
+                painter.circle_filled(
+                    sun_pos,
+                    h * 0.16,
+                    Color32::from_rgba_unmultiplied(255, 130, 100, 40),
+                );
                 painter.circle_filled(sun_pos, h * 0.11, Color32::from_rgb(255, 128, 102));
 
                 // Layered mountains
@@ -544,7 +562,10 @@ impl MonderApp {
                     let cur = Pos2::new(px, py);
                     if let Some(p) = prev {
                         if step % 2 == 0 {
-                            painter.line_segment([p, cur], Stroke::new(1.5, Color32::from_white_alpha(120)));
+                            painter.line_segment(
+                                [p, cur],
+                                Stroke::new(1.5, Color32::from_white_alpha(120)),
+                            );
                         }
                     }
                     prev = Some(cur);
@@ -552,7 +573,9 @@ impl MonderApp {
 
                 let rc = Pos2::new(
                     rect.left() + w * (0.16 + 0.68 * t) + rx_off * 0.25,
-                    rect.top() + h * (0.64 - 0.30 * (t * std::f32::consts::PI).sin()) + ry_off * 0.25,
+                    rect.top()
+                        + h * (0.64 - 0.30 * (t * std::f32::consts::PI).sin())
+                        + ry_off * 0.25,
                 );
                 let rsz = 26.0 * r_scale;
                 let sel_rect = Rect::from_center_size(rc, Vec2::splat(rsz * 2.5));
