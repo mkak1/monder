@@ -36,6 +36,12 @@ pub struct Layer {
     /// Embedded sanitized SVG source for imported vector layers (backward compatible with v0.1).
     #[serde(default)]
     pub svg_source: Option<String>,
+    /// When an SVG layer is unpacked into individual parts, stores the part index inside `svg_source`.
+    #[serde(default)]
+    pub svg_part_index: Option<usize>,
+    /// Optional parent SVG name for unpacked sub-part layers.
+    #[serde(default)]
+    pub parent_name: Option<String>,
 }
 
 /// Self-contained `.mond` project document.
@@ -114,6 +120,8 @@ impl Project {
                         },
                     ],
                     svg_source: None,
+                    svg_part_index: None,
+                    parent_name: None,
                 },
                 Layer {
                     id: 2,
@@ -147,6 +155,8 @@ impl Project {
                         },
                     ],
                     svg_source: None,
+                    svg_part_index: None,
+                    parent_name: None,
                 },
                 Layer {
                     id: 3,
@@ -170,6 +180,8 @@ impl Project {
                         stagger_sec: 0.02,
                     }],
                     svg_source: None,
+                    svg_part_index: None,
+                    parent_name: None,
                 },
                 Layer {
                     id: 4,
@@ -219,13 +231,14 @@ impl Project {
                         },
                     ],
                     svg_source: None,
+                    svg_part_index: None,
+                    parent_name: None,
                 },
             ],
         }
     }
 
     /// Saves atomically to disk: writes to `<path>.tmp`, flushes, then renames.
-    /// Prevents corrupt `.mond` files if power is lost during save.
     pub fn save_atomic(&self, path: &Path) -> Result<(), MonderError> {
         let json = serde_json::to_vec_pretty(self)?;
         let tmp_path = path.with_extension("mond.tmp");

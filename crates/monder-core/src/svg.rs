@@ -78,6 +78,8 @@ pub fn import_svg_as_layer(
             stagger_sec: 0.05,
         }],
         svg_source: Some(content),
+        svg_part_index: None,
+        parent_name: None,
     })
 }
 

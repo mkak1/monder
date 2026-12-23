@@ -3,7 +3,7 @@
 
 pub mod svg_cache;
 
-pub use svg_cache::{CachedSvgMesh, SvgTriangle};
+pub use svg_cache::{CachedSvgMesh, SvgPart, SvgTriangle};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PreviewQuality {

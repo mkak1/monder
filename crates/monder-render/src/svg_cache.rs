@@ -1,6 +1,6 @@
 //! Offline `usvg` + `lyon_tessellation` one-time SVG-to-mesh pipeline.
-//! Tessellates imported vector paths ONCE on load so the Intel HD 520 never
-//! re-flattens Bézier curves per frame.
+//! Keeps each vector path as a separate `SvgPart` so users can unpack an SVG
+//! and select/animate individual shapes like in After Effects or EffectCraft.
 
 use lyon_tessellation::math::point;
 use lyon_tessellation::path::Path;
@@ -17,21 +17,41 @@ pub struct SvgTriangle {
     pub color: [u8; 4],
 }
 
-/// Cached geometry for a single imported SVG layer.
+/// An individual selectable/animatable path inside an imported SVG.
+#[derive(Debug, Clone)]
+pub struct SvgPart {
+    pub name: String,
+    pub triangles: Vec<SvgTriangle>,
+    /// `[min_x, min_y, max_x, max_y]` in SVG coordinate space.
+    pub bounds: [f32; 4],
+}
+
+impl SvgPart {
+    pub fn center(&self) -> [f32; 2] {
+        [
+            (self.bounds[0] + self.bounds[2]) * 0.5,
+            (self.bounds[1] + self.bounds[3]) * 0.5,
+        ]
+    }
+}
+
+/// Cached geometry for an imported SVG, preserving individual parts.
 #[derive(Debug, Clone)]
 pub struct CachedSvgMesh {
     pub width: f32,
     pub height: f32,
-    pub triangles: Vec<SvgTriangle>,
-    pub path_count: usize,
+    pub parts: Vec<SvgPart>,
 }
 
 impl CachedSvgMesh {
+    pub fn total_triangles(&self) -> usize {
+        self.parts.iter().map(|p| p.triangles.len()).sum()
+    }
+
     /// Parses SVG bytes completely offline (external image/file links disabled)
-    /// and tessellates fills and strokes once into compact triangles.
+    /// and tessellates each path once into its own `SvgPart`.
     pub fn from_svg_str(svg_data: &str, tolerance: f32) -> Result<Self, String> {
         let mut options = usvg::Options::default();
-        // Security: never allow SVGs to read local disk paths or fetch remote URLs
         options.image_href_resolver.resolve_string = Box::new(|_, _| None);
         options.image_href_resolver.resolve_data = Box::new(|_, _, _| None);
 
@@ -41,8 +61,7 @@ impl CachedSvgMesh {
         let width = size.width().max(1.0);
         let height = size.height().max(1.0);
 
-        let mut triangles = Vec::new();
-        let mut path_count = 0;
+        let mut parts = Vec::new();
         let mut fill_tess = FillTessellator::new();
         let mut stroke_tess = StrokeTessellator::new();
 
@@ -51,15 +70,13 @@ impl CachedSvgMesh {
             tolerance.max(0.2),
             &mut fill_tess,
             &mut stroke_tess,
-            &mut triangles,
-            &mut path_count,
+            &mut parts,
         );
 
         Ok(Self {
             width,
             height,
-            triangles,
-            path_count,
+            parts,
         })
     }
 }
@@ -69,20 +86,19 @@ fn collect_group(
     tolerance: f32,
     fill_tess: &mut FillTessellator,
     stroke_tess: &mut StrokeTessellator,
-    out: &mut Vec<SvgTriangle>,
-    path_count: &mut usize,
+    out: &mut Vec<SvgPart>,
 ) {
     for node in group.children() {
         match node {
             usvg::Node::Group(sub) => {
-                collect_group(sub, tolerance, fill_tess, stroke_tess, out, path_count);
+                collect_group(sub, tolerance, fill_tess, stroke_tess, out);
             }
             usvg::Node::Path(path) => {
-                *path_count += 1;
                 let Some(lyon_path) = convert_path(path.data(), path.abs_transform()) else {
                     continue;
                 };
 
+                let mut triangles = Vec::new();
                 if let Some(fill) = path.fill() {
                     let color = paint_to_rgba(fill.paint(), fill.opacity().get());
                     let mut buffers: VertexBuffers<[f32; 2], u32> = VertexBuffers::new();
@@ -98,7 +114,7 @@ fn collect_group(
                         )
                         .is_ok()
                     {
-                        push_triangles(&buffers, color, out);
+                        push_triangles(&buffers, color, &mut triangles);
                     }
                 }
 
@@ -120,13 +136,44 @@ fn collect_group(
                         )
                         .is_ok()
                     {
-                        push_triangles(&buffers, color, out);
+                        push_triangles(&buffers, color, &mut triangles);
                     }
+                }
+
+                if !triangles.is_empty() {
+                    let bounds = compute_bounds(&triangles);
+                    let raw_id = path.id();
+                    let name = if raw_id.is_empty() {
+                        format!("Shape {}", out.len() + 1)
+                    } else {
+                        raw_id.to_string()
+                    };
+                    out.push(SvgPart {
+                        name,
+                        triangles,
+                        bounds,
+                    });
                 }
             }
             _ => {}
         }
     }
+}
+
+fn compute_bounds(tris: &[SvgTriangle]) -> [f32; 4] {
+    let mut min_x = f32::INFINITY;
+    let mut min_y = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    for t in tris {
+        for &[x, y] in &t.vertices {
+            min_x = min_x.min(x);
+            min_y = min_y.min(y);
+            max_x = max_x.max(x);
+            max_y = max_y.max(y);
+        }
+    }
+    [min_x, min_y, max_x, max_y]
 }
 
 fn convert_path(data: &usvg::tiny_skia_path::Path, transform: usvg::Transform) -> Option<Path> {
@@ -231,12 +278,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tessellates_basic_svg_circle() {
+    fn splits_svg_into_parts() {
         let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
-            <circle cx="50" cy="50" r="40" fill="#2dd4bf" stroke="#ff7a59" stroke-width="4"/>
+            <circle id="ring" cx="50" cy="50" r="40" fill="#2dd4bf"/>
+            <rect id="box" x="10" y="10" width="20" height="20" fill="#ff7a59"/>
         </svg>"##;
         let mesh = CachedSvgMesh::from_svg_str(svg, 0.5).expect("SVG should tessellate");
-        assert!(mesh.path_count >= 1);
-        assert!(!mesh.triangles.is_empty());
+        assert_eq!(mesh.parts.len(), 2);
+        assert!(mesh.total_triangles() > 0);
     }
 }
