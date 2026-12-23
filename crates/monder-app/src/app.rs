@@ -36,9 +36,9 @@ impl MonderApp {
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             let x = (seed & 0xFFFF) as f32 / 65535.0;
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            let y = ((seed & 0xFFFF) as f32 / 65535.0) * 0.65;
+            let y = ((seed & 0xFFFF) as f32 / 65535.0) * 0.68;
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            let r = 0.8 + ((seed & 0xFF) as f32 / 255.0) * 1.8;
+            let r = 0.7 + ((seed & 0xFF) as f32 / 255.0) * 1.4;
             star_positions.push((x, y, r));
         }
 
@@ -66,7 +66,6 @@ impl MonderApp {
         let dt = (now - self.last_tick).as_secs_f32().clamp(0.0001, 0.1);
         self.last_tick = now;
 
-        // Exponential moving average for smooth FPS readout
         let inst_fps = (1.0 / dt).clamp(1.0, 240.0);
         self.stats.fps = self.stats.fps * 0.9 + inst_fps * 0.1;
 
@@ -175,7 +174,8 @@ impl MonderApp {
                             self.current_time_sec, self.project.duration_sec
                         ))
                         .monospace()
-                        .size(12.0),
+                        .size(12.0)
+                        .color(theme::TEXT_PRIMARY),
                     );
 
                     ui.separator();
@@ -210,7 +210,12 @@ impl MonderApp {
                     .stroke(Stroke::new(1.0, theme::BORDER)),
             )
             .show(ctx, |ui| {
-                ui.label(egui::RichText::new("Layers").strong().size(13.0));
+                ui.label(
+                    egui::RichText::new("Layers")
+                        .strong()
+                        .size(13.0)
+                        .color(theme::TEXT_PRIMARY),
+                );
                 ui.add_space(6.0);
 
                 let folder_label = if self.svg_folder_expanded {
@@ -218,7 +223,13 @@ impl MonderApp {
                 } else {
                     format!(">  {}.svg", self.project.name)
                 };
-                if ui.selectable_label(false, folder_label).clicked() {
+                if ui
+                    .selectable_label(
+                        false,
+                        egui::RichText::new(folder_label).color(theme::TEXT_PRIMARY),
+                    )
+                    .clicked()
+                {
                     self.svg_folder_expanded = !self.svg_folder_expanded;
                 }
 
@@ -233,7 +244,15 @@ impl MonderApp {
                             } else {
                                 layer.name.clone()
                             };
-                            if ui.selectable_label(selected, name).clicked() {
+                            let text_color = if selected {
+                                theme::TEAL
+                            } else {
+                                theme::TEXT_PRIMARY
+                            };
+                            if ui
+                                .selectable_label(selected, egui::RichText::new(name).color(text_color))
+                                .clicked()
+                            {
                                 self.selected_layer_id = layer.id;
                             }
                             ui.with_layout(
@@ -258,7 +277,7 @@ impl MonderApp {
     fn inspector_panel(&mut self, ctx: &egui::Context) {
         egui::SidePanel::right("inspector_panel")
             .resizable(true)
-            .default_width(240.0)
+            .default_width(245.0)
             .frame(
                 Frame::new()
                     .fill(theme::BG_PANEL)
@@ -266,7 +285,12 @@ impl MonderApp {
                     .stroke(Stroke::new(1.0, theme::BORDER)),
             )
             .show(ctx, |ui| {
-                ui.label(egui::RichText::new("Inspector").strong().size(13.0));
+                ui.label(
+                    egui::RichText::new("Inspector")
+                        .strong()
+                        .size(13.0)
+                        .color(theme::TEXT_PRIMARY),
+                );
                 ui.add_space(8.0);
 
                 let Some(layer) = self
@@ -275,7 +299,7 @@ impl MonderApp {
                     .iter_mut()
                     .find(|l| l.id == self.selected_layer_id)
                 else {
-                    ui.label("Select a layer");
+                    ui.label(egui::RichText::new("Select a layer").color(theme::TEXT_MUTED));
                     return;
                 };
 
@@ -284,6 +308,7 @@ impl MonderApp {
                         .color(theme::TEXT_MUTED)
                         .size(12.0),
                 );
+                ui.add_space(2.0);
                 ui.add(egui::Slider::new(&mut layer.x, -400.0..=1200.0).text("X"));
                 ui.add(egui::Slider::new(&mut layer.y, -400.0..=800.0).text("Y"));
                 ui.add(egui::Slider::new(&mut layer.scale, 0.2..=2.5).text("Scale"));
@@ -295,6 +320,7 @@ impl MonderApp {
                         .color(theme::TEXT_MUTED)
                         .size(12.0),
                 );
+                ui.add_space(4.0);
                 if let Some(first_block) = layer.motion_blocks.first_mut() {
                     egui::Grid::new("motion_pills_grid")
                         .num_columns(3)
@@ -302,13 +328,20 @@ impl MonderApp {
                         .show(ui, |ui| {
                             for (i, kind) in MotionKind::ALL.iter().enumerate() {
                                 let active = first_block.kind == *kind;
-                                let btn = egui::Button::new(kind.label())
-                                    .fill(if active {
-                                        theme::CORAL
-                                    } else {
-                                        theme::BG_ELEVATED
-                                    })
-                                    .corner_radius(CornerRadius::same(6));
+                                let fg = if active {
+                                    theme::BG_DEEP
+                                } else {
+                                    theme::TEXT_PRIMARY
+                                };
+                                let btn = egui::Button::new(
+                                    egui::RichText::new(kind.label()).color(fg).size(12.0),
+                                )
+                                .fill(if active {
+                                    theme::CORAL
+                                } else {
+                                    theme::BG_ELEVATED
+                                })
+                                .corner_radius(CornerRadius::same(6));
                                 if ui.add(btn).clicked() {
                                     first_block.kind = *kind;
                                 }
@@ -326,7 +359,7 @@ impl MonderApp {
                     );
                     egui::ComboBox::from_id_salt("easing_combo")
                         .selected_text(first_block.easing.label())
-                        .width(205.0)
+                        .width(210.0)
                         .show_ui(ui, |ui| {
                             for easing in Easing::ALL {
                                 ui.selectable_value(
@@ -344,7 +377,10 @@ impl MonderApp {
                 }
 
                 ui.add_space(10.0);
-                ui.checkbox(&mut layer.loop_motion, "Loop");
+                ui.checkbox(
+                    &mut layer.loop_motion,
+                    egui::RichText::new("Loop").color(theme::TEXT_PRIMARY),
+                );
             });
     }
 
@@ -394,7 +430,7 @@ impl MonderApp {
             });
 
         egui::TopBottomPanel::bottom("smart_timeline")
-            .exact_height(170.0)
+            .exact_height(190.0)
             .frame(
                 Frame::new()
                     .fill(theme::BG_PANEL)
@@ -402,18 +438,67 @@ impl MonderApp {
                     .stroke(Stroke::new(1.0, theme::BORDER)),
             )
             .show(ctx, |ui| {
-                ui.label(egui::RichText::new("Smart Timeline").strong().size(13.0));
-                ui.add_space(6.0);
+                ui.label(
+                    egui::RichText::new("Smart Timeline")
+                        .strong()
+                        .size(13.0)
+                        .color(theme::TEXT_PRIMARY),
+                );
+                ui.add_space(4.0);
 
                 let dur = self.project.duration_sec.max(1.0);
                 let avail_w = ui.available_width();
                 let label_w = 140.0;
                 let track_w = (avail_w - label_w - 16.0).max(200.0);
 
+                // Interactive time ruler (00:00 .. duration)
+                let (ruler_row, ruler_resp) =
+                    ui.allocate_exact_size(Vec2::new(avail_w, 20.0), Sense::click_and_drag());
+                let ruler_rect = Rect::from_min_max(
+                    Pos2::new(ruler_row.left() + label_w, ruler_row.top()),
+                    Pos2::new(ruler_row.left() + label_w + track_w, ruler_row.bottom()),
+                );
+
+                if ruler_resp.clicked() || ruler_resp.dragged() {
+                    if let Some(pos) = ruler_resp.interact_pointer_pos() {
+                        let frac = ((pos.x - ruler_rect.left()) / track_w).clamp(0.0, 1.0);
+                        self.current_time_sec = frac * dur;
+                    }
+                }
+
+                let painter = ui.painter();
+                let total_secs = dur.ceil() as i32;
+                for s in 0..=total_secs {
+                    let frac = (s as f32 / dur).clamp(0.0, 1.0);
+                    let tx = ruler_rect.left() + frac * track_w;
+                    painter.line_segment(
+                        [
+                            Pos2::new(tx, ruler_rect.bottom() - 5.0),
+                            Pos2::new(tx, ruler_rect.bottom()),
+                        ],
+                        Stroke::new(1.0, theme::BORDER_STRONG),
+                    );
+                    let align = if s == total_secs {
+                        Align2::RIGHT_TOP
+                    } else {
+                        Align2::LEFT_TOP
+                    };
+                    painter.text(
+                        Pos2::new(tx, ruler_rect.top()),
+                        align,
+                        format!("00:{s:02}"),
+                        FontId::monospace(10.0),
+                        theme::TEXT_MUTED,
+                    );
+                }
+
+                // Layer tracks
+                let mut bottom_y = ruler_rect.bottom();
                 for layer in &self.project.layers {
                     let (row_rect, _) =
                         ui.allocate_exact_size(Vec2::new(avail_w, 26.0), Sense::hover());
-                    let painter = ui.painter();
+                    bottom_y = row_rect.bottom();
+                    let row_painter = ui.painter();
 
                     let title_color = if layer.id == self.selected_layer_id {
                         theme::TEAL
@@ -425,7 +510,7 @@ impl MonderApp {
                     } else {
                         layer.name.clone()
                     };
-                    painter.text(
+                    row_painter.text(
                         Pos2::new(row_rect.left() + 4.0, row_rect.center().y),
                         Align2::LEFT_CENTER,
                         title,
@@ -437,7 +522,7 @@ impl MonderApp {
                         Pos2::new(row_rect.left() + label_w, row_rect.top() + 3.0),
                         Pos2::new(row_rect.left() + label_w + track_w, row_rect.bottom() - 3.0),
                     );
-                    painter.rect_filled(track_rect, CornerRadius::same(4), theme::BG_DEEP);
+                    row_painter.rect_filled(track_rect, CornerRadius::same(4), theme::BG_DEEP);
 
                     for block in &layer.motion_blocks {
                         let x0 = track_rect.left() + (block.start_sec / dur) * track_w;
@@ -451,8 +536,8 @@ impl MonderApp {
                         } else {
                             theme::TEAL
                         };
-                        painter.rect_filled(pill, CornerRadius::same(6), color);
-                        painter.text(
+                        row_painter.rect_filled(pill, CornerRadius::same(6), color);
+                        row_painter.text(
                             Pos2::new(pill.left() + 8.0, pill.center().y),
                             Align2::LEFT_CENTER,
                             &block.label,
@@ -460,17 +545,23 @@ impl MonderApp {
                             theme::BG_DEEP,
                         );
                     }
-
-                    // Playhead line
-                    let px = track_rect.left() + (self.current_time_sec / dur) * track_w;
-                    painter.line_segment(
-                        [
-                            Pos2::new(px, track_rect.top() - 2.0),
-                            Pos2::new(px, track_rect.bottom() + 2.0),
-                        ],
-                        Stroke::new(2.0, theme::TEAL),
-                    );
                 }
+
+                // Single continuous playhead line across all rows + top cap handle
+                let px = ruler_rect.left() + (self.current_time_sec / dur).clamp(0.0, 1.0) * track_w;
+                let head_painter = ui.painter();
+                head_painter.line_segment(
+                    [
+                        Pos2::new(px, ruler_rect.bottom() - 2.0),
+                        Pos2::new(px, bottom_y + 2.0),
+                    ],
+                    Stroke::new(2.0, theme::TEAL),
+                );
+                let handle = Rect::from_center_size(
+                    Pos2::new(px, ruler_rect.bottom() - 4.0),
+                    Vec2::new(8.0, 10.0),
+                );
+                head_painter.rect_filled(handle, CornerRadius::same(2), theme::TEAL);
             });
     }
 
@@ -512,39 +603,64 @@ impl MonderApp {
                     .map(|l| l.opacity)
                     .unwrap_or(1.0);
                 for (i, &(sx, sy, r)) in self.star_positions.iter().enumerate() {
-                    let flicker = 0.5 + 0.5 * ((self.current_time_sec * 3.0 + i as f32).sin());
-                    let alpha = (flicker * star_pulse * 220.0) as u8;
+                    let flicker = 0.45 + 0.55 * ((self.current_time_sec * 3.0 + i as f32).sin());
+                    let alpha = (flicker * star_pulse * 210.0) as u8;
                     let pos = Pos2::new(rect.left() + sx * w, rect.top() + sy * h);
                     painter.circle_filled(
                         pos,
                         r,
-                        Color32::from_rgba_unmultiplied(240, 248, 255, alpha),
+                        Color32::from_rgba_unmultiplied(235, 246, 255, alpha),
                     );
                 }
 
                 // Glowing sun
-                let sun_pos = Pos2::new(rect.left() + w * 0.66, rect.top() + h * 0.64);
+                let sun_pos = Pos2::new(rect.left() + w * 0.66, rect.top() + h * 0.63);
                 painter.circle_filled(
                     sun_pos,
-                    h * 0.16,
-                    Color32::from_rgba_unmultiplied(255, 130, 100, 40),
+                    h * 0.19,
+                    Color32::from_rgba_unmultiplied(255, 130, 100, 22),
                 );
-                painter.circle_filled(sun_pos, h * 0.11, Color32::from_rgb(255, 128, 102));
+                painter.circle_filled(
+                    sun_pos,
+                    h * 0.145,
+                    Color32::from_rgba_unmultiplied(255, 130, 100, 48),
+                );
+                painter.circle_filled(sun_pos, h * 0.105, Color32::from_rgb(255, 132, 104));
 
-                // Layered mountains
-                let far_mtn = vec![
-                    Pos2::new(rect.left(), rect.bottom()),
-                    Pos2::new(rect.left() + w * 0.22, rect.top() + h * 0.52),
-                    Pos2::new(rect.left() + w * 0.45, rect.top() + h * 0.72),
-                    Pos2::new(rect.left() + w * 0.78, rect.top() + h * 0.50),
-                    Pos2::new(rect.right(), rect.top() + h * 0.68),
-                    Pos2::new(rect.right(), rect.bottom()),
+                // Overlapping convex mountain peaks (clean silhouettes with no concave artifacts)
+                let far_peaks: &[(&[(f32, f32)], Color32)] = &[
+                    (
+                        &[(0.0, 1.0), (0.20, 0.56), (0.48, 1.0)],
+                        Color32::from_rgb(0x23, 0x45, 0x59),
+                    ),
+                    (
+                        &[(0.34, 1.0), (0.58, 0.60), (0.86, 1.0)],
+                        Color32::from_rgb(0x23, 0x45, 0x59),
+                    ),
+                    (
+                        &[(0.66, 1.0), (0.89, 0.52), (1.0, 0.68), (1.0, 1.0)],
+                        Color32::from_rgb(0x1E, 0x3C, 0x4E),
+                    ),
+                    (
+                        &[(0.0, 0.72), (0.14, 0.66), (0.36, 1.0), (0.0, 1.0)],
+                        Color32::from_rgb(0x17, 0x2F, 0x3E),
+                    ),
+                    (
+                        &[(0.24, 1.0), (0.52, 0.72), (0.80, 1.0)],
+                        Color32::from_rgb(0x14, 0x29, 0x37),
+                    ),
+                    (
+                        &[(0.62, 1.0), (0.84, 0.68), (1.0, 0.80), (1.0, 1.0)],
+                        Color32::from_rgb(0x12, 0x24, 0x31),
+                    ),
                 ];
-                painter.add(egui::Shape::convex_polygon(
-                    far_mtn,
-                    Color32::from_rgb(0x1E, 0x3A, 0x4C),
-                    Stroke::NONE,
-                ));
+                for &(pts, color) in far_peaks {
+                    let screen_pts = pts
+                        .iter()
+                        .map(|&(px, py)| Pos2::new(rect.left() + w * px, rect.top() + h * py))
+                        .collect();
+                    painter.add(egui::Shape::convex_polygon(screen_pts, color, Stroke::NONE));
+                }
 
                 // Rocket along motion path
                 let t = (self.current_time_sec / self.project.duration_sec).clamp(0.0, 1.0);
@@ -585,7 +701,17 @@ impl MonderApp {
                     Stroke::new(1.5, theme::TEAL),
                     StrokeKind::Outside,
                 );
-                // Simple stylized rocket body
+
+                // Rocket exhaust glow
+                let tail = Pos2::new(rc.x - rsz * 0.7, rc.y + rsz * 0.55);
+                painter.circle_filled(
+                    tail,
+                    rsz * 0.38,
+                    Color32::from_rgba_unmultiplied(0x2D, 0xD4, 0xBF, 110),
+                );
+                painter.circle_filled(tail, rsz * 0.2, theme::TEAL);
+
+                // Stylized rocket body + cockpit
                 let nose = Pos2::new(rc.x + rsz * 0.9, rc.y - rsz * 0.6);
                 let left_wing = Pos2::new(rc.x - rsz * 0.7, rc.y + rsz * 0.1);
                 let right_wing = Pos2::new(rc.x - rsz * 0.2, rc.y + rsz * 0.8);
