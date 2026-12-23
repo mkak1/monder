@@ -1,0 +1,15 @@
+[package]
+name = "monder-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "monder"
+path = "src/main.rs"
+
+[dependencies]
+eframe.workspace = true
+rfd.workspace = true
+monder-core = { path = "../monder-core" }
+monder-render = { path = "../monder-render" }

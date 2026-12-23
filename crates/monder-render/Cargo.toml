@@ -1,0 +1,8 @@
+[package]
+name = "monder-render"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+monder-core = { path = "../monder-core" }

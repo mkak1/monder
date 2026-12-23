@@ -1,0 +1,84 @@
+name: Build Releases (Windows / Linux / macOS)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build (${{ matrix.target_name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target_name: windows-x64
+            binary: target/release/monder.exe
+            archive_name: monder-windows-x64
+          - os: ubuntu-latest
+            target_name: linux-x64
+            binary: target/release/monder
+            archive_name: monder-linux-x64
+          - os: macos-latest
+            target_name: macos-arm64
+            binary: target/release/monder
+            archive_name: monder-macos-arm64
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux dependencies
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl1-mesa-dev libxkbcommon-dev libwayland-dev libxrandr-dev libxi-dev libgtk-3-dev
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo builds
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build release binary
+        run: cargo build --release -p monder-app
+
+      - name: Package Windows ZIP
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item "${{ matrix.binary }}" "dist/monder.exe"
+          Copy-Item "README.md" "dist/README.md"
+          Copy-Item "LICENSE" "dist/LICENSE"
+          Compress-Archive -Path "dist/*" -DestinationPath "${{ matrix.archive_name }}.zip"
+
+      - name: Package Linux/macOS tar.gz
+        if: matrix.os != 'windows-latest'
+        run: |
+          mkdir -p dist
+          cp "${{ matrix.binary }}" "dist/monder"
+          cp README.md LICENSE dist/
+          tar -czf "${{ matrix.archive_name }}.tar.gz" -C dist .
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.archive_name }}
+          path: |
+            ${{ matrix.archive_name }}.zip
+            ${{ matrix.archive_name }}.tar.gz
+          if-no-files-found: ignore
+
+      - name: Attach to GitHub Release (on v* tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            ${{ matrix.archive_name }}.zip
+            ${{ matrix.archive_name }}.tar.gz
